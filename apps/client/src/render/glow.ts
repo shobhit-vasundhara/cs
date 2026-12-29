@@ -73,7 +73,8 @@ export class Glow {
 let made: pc.Texture | null = null;
 /** The picture sheet, painted once. */
 function sheet(device: pc.GraphicsDevice): pc.Texture {
-  if (made) return made;
+  // Freed along with the last map that used it.
+  if (made?.device) return made;
   const S = 512, c = document.createElement('canvas');
   c.width = c.height = S * 4;
   const g = c.getContext('2d')!;

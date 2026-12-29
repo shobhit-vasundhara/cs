@@ -27,7 +27,7 @@ const SKY = [0.62, 0.66, 0.74], BOUNCE = 0.6;
 /** How far the light of signs and flames goes. */
 const GLOW_REACH = 480;
 /** Brightness of each kind of lamp. */
-const LAMP = { pendant: 8, tube: 2.6, wall: 3 };
+const LAMP = { pendant: 8, tube: 2.6, wall: 3, down: 5.6, spot: 5.2, cove: 1.4 };
 
 /** A thread is told its map; run by hand, the script takes map names and does all of them without any. */
 const names = isMainThread ? process.argv.slice(2) : [(workerData as { id: string }).id];
@@ -36,7 +36,8 @@ const maps = (names.length ? names.map(mapId) : MAPS.map((m) => m.id)).map((id) 
   buildMapEntity(none, map, () => 128, light);
   buildDecor(none, map, () => 128, light);
   light.pack();
-  return { id, map, light, world: new CollisionWorld(map.brushes) };
+  // Furniture has plain shapes for collision; its light goes by the shapes one sees.
+  return { id, map, light, world: new CollisionWorld(themeOf(map).indoor ? map.brushes.filter((b) => !b.invisible) : map.brushes) };
 });
 
 async function main({ id, map, light }: (typeof maps)[number]): Promise<void> {
@@ -59,7 +60,7 @@ async function main({ id, map, light }: (typeof maps)[number]): Promise<void> {
 
 function work(): void {
   const { shared, next } = workerData as { shared: SharedArrayBuffer; next: SharedArrayBuffer };
-  const { map, light, world } = maps[0], look = themeOf(map), SUN = look.sunColor.map((c) => Math.pow(c, 2.2) * look.sunPower), ALBEDO = look.albedo, WALL = look.wallAlbedo, FLOOR = look.floorLight;
+  const { map, light, world } = maps[0], look = themeOf(map), SUN = look.sunColor.map((c) => Math.pow(c, 2.2) * look.sunPower), ALBEDO = look.albedo, WALL = look.wallAlbedo, FLOOR = look.floorLight, glowReach = look.indoor ? 150 : GLOW_REACH;
   const px = new Uint8Array(shared), at = new Int32Array(next);
   const tris = new Tris(light.occluders), hdr = look.skyArt ? { width: 256, height: 128, data: paintSky(look.skyArt, 256, 128) } : parseHdr(new Uint8Array(readFileSync(`${ASSETS}sky/sky.hdr`)));
   const sky = ambientSky(hdr.data, hdr.width, hdr.height, look.ambient), sun = unit(map.sunDir), zero = vec3(), tr = createTrace(), end = vec3(), out = [0, 0, 0];
@@ -86,10 +87,17 @@ function work(): void {
   const sunny = (p: Vec3, d: Vec3) => cast(p, d) === 1 && !tris.hit(p, d, REACH);
 
   const bake = (c: Chart, seed: number) => {
-    const { w, h, n } = c, [tx, ty] = basis(n), face = dot(n, sun), val = new Float32Array(w * h * 4), ok = new Uint8Array(w * h);
+    const { w, h } = c, face = look.indoor ? 0 : dot(c.n, sun), val = new Float32Array(w * h * 4), ok = new Uint8Array(w * h);
     const cx = c.o.x + (c.u.x * (w - 1) + c.v.x * (h - 1)) / 2, cy = c.o.y + (c.u.y * (w - 1) + c.v.y * (h - 1)) / 2, cz = c.o.z + (c.u.z * (w - 1) + c.v.z * (h - 1)) / 2;
+    // Only lamps that can reach some part of this face.
+    const pts = c.corners?.p ?? [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]].map(([i, j]) => vec3(c.o.x + c.u.x * i + c.v.x * j, c.o.y + c.u.y * i + c.v.y * j, c.o.z + c.u.z * i + c.v.z * j));
+    const lo = pts.reduce((a, q) => vec3(Math.min(a.x, q.x), Math.min(a.y, q.y), Math.min(a.z, q.z))), hi = pts.reduce((a, q) => vec3(Math.max(a.x, q.x), Math.max(a.y, q.y), Math.max(a.z, q.z)));
+    const near = <T extends { pos: Vec3 }>(all: readonly T[], reach: number) => all.filter(({ pos: q }) => Math.hypot(Math.max(0, lo.x - q.x, q.x - hi.x), Math.max(0, lo.y - q.y, q.y - hi.y), Math.max(0, lo.z - q.z, q.z - hi.z)) <= reach);
+    const lamps = near(map.lamps ?? [], 760), signs = near(light.lamps, glowReach);
+    let n = c.n, [tx, ty] = basis(n);
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
       let x = c.o.x + c.u.x * i + c.v.x * j, y = c.o.y + c.u.y * i + c.v.y * j, z = c.o.z + c.u.z * i + c.v.z * j;
+      if (c.corners) { const q = j ? 3 - i : i, at = c.corners.p[q]; x = at.x; y = at.y; z = at.z; n = c.corners.n[q]; [tx, ty] = basis(n); }
       // Edge texels sit on the corner itself: step a little inwards, out of the wall next to it.
       const k = Math.min(1, 1 / (Math.hypot(cx - x, cy - y, cz - z) || 1));
       x += (cx - x) * k + n.x * 0.7; y += (cy - y) * k + n.y * 0.7; z += (cz - z) * k + n.z * 0.7;
@@ -108,7 +116,7 @@ function work(): void {
         seen /= SUN_RAYS;
       }
       let r = 0, g = 0, b = 0;
-      const turn = rand(i * 7.13 + seed, j * 3.71) * 2 * Math.PI, rays = c.small ? RAYS / 2 : RAYS;
+      const turn = (c.corners ? rand(x * 0.37, z * 0.41 + y) : rand(i * 7.13 + seed, j * 3.71)) * 2 * Math.PI, rays = c.small ? RAYS / 2 : RAYS;
       for (let q = 0; q < rays; q++) {
         const u = (q + 0.5) / rays, a = q * 2.399963 + turn, s = Math.sqrt(u), t = Math.sqrt(1 - u), ca = Math.cos(a) * s, sa = Math.sin(a) * s;
         const d = vec3(tx.x * ca + ty.x * sa + n.x * t, tx.y * ca + ty.y * sa + n.y * t, tx.z * ca + ty.z * sa + n.z * t);
@@ -117,34 +125,41 @@ function work(): void {
           if (tris.hit(p, d, 400)) { r += 0.25; g += 0.2; b += 0.14; continue; }
           skyAt(d); r += out[0] * SKY[0] * look.sky; g += out[1] * SKY[1] * look.sky; b += out[2] * SKY[2] * look.sky; continue;
         }
+        // Furniture in the way: dark, as little light gets between it and here.
+        if (look.indoor && tris.hit(p, d, Math.min(200, f * REACH))) { r += 0.14; g += 0.12; b += 0.1; continue; }
         const col = ALBEDO[world.brushes[tr.brush]?.material] ?? WALL, m = vec3(tr.normal.x, tr.normal.y, tr.normal.z), nl = dot(m, sun);
         const at2 = vec3(p.x + d.x * REACH * f + m.x, p.y + d.y * REACH * f + m.y, p.z + d.z * REACH * f + m.z);
         const direct = nl > 0 && sunny(at2, sun) ? nl : 0;
         // What that surface gets from the sky and from further bounces, as a guess: less the closer it is.
-        const rest = 0.1 + 0.3 * Math.min(1, (f * REACH) / 220);
+        const rest = look.indoor ? (m.y > 0.5 ? 1.1 : 0.55) * Math.min(1, 0.22 + (f * REACH) / 160) : 0.1 + 0.3 * Math.min(1, (f * REACH) / 220);
         r += col[0] * BOUNCE * (SUN[0] * direct + rest); g += col[1] * BOUNCE * (SUN[1] * direct + rest); b += col[2] * BOUNCE * (SUN[2] * direct + rest);
       }
       // Lamps, each as four points for a soft shadow.
-      for (const l of map.lamps ?? []) {
+      for (const l of lamps) {
         const k = LAMP[l.kind], dx = l.pos.x - p.x, dy = l.pos.y - p.y, dz = l.pos.z - p.z, dist = Math.hypot(dx, dy, dz);
         const cos = (dx * n.x + dy * n.y + dz * n.z) / dist;
         if (dist > 760 || cos <= 0) continue;
         let clear = 0;
-        for (let q = 0; q < 4; q++) if (world.trace(p, vec3(l.pos.x + (q & 1 ? 7 : -7), l.pos.y, l.pos.z + (q & 2 ? 7 : -7)), zero, zero, tr).fraction === 1) clear++;
+        for (let q = 0; q < 4; q++) {
+          const to = vec3(l.pos.x + (q & 1 ? 7 : -7), l.pos.y, l.pos.z + (q & 2 ? 7 : -7));
+          if (world.trace(p, to, zero, zero, tr).fraction < 1) continue;
+          if (look.indoor) { const e = Math.hypot(to.x - p.x, to.y - p.y, to.z - p.z); if (tris.hit(p, vec3((to.x - p.x) / e, (to.y - p.y) / e, (to.z - p.z) / e), e)) continue; }
+          clear++;
+        }
         // Shades throw most of it downwards.
-        const f = rays * (clear / 4) * k * cos * (0.2 + 0.8 * Math.max(0, dy / dist)) * (1 - dist / 760) / (1 + (dist / 90) ** 2);
+        const f = rays * (clear / 4) * k * cos * (l.kind === 'cove' ? 1 : 0.2 + 0.8 * Math.max(0, dy / dist)) * (1 - dist / 760) / (1 + (dist / 90) ** 2);
         r += l.color[0] * f; g += l.color[1] * f; b += l.color[2] * f;
       }
       // Signs and flames shine every way but not far.
-      for (const l of light.lamps) {
+      for (const l of signs) {
         const dx = l.pos.x - p.x, dy = l.pos.y - p.y, dz = l.pos.z - p.z, dd = dx * dx + dy * dy + dz * dz;
-        if (dd > GLOW_REACH ** 2) continue;
+        if (dd > glowReach ** 2) continue;
         const dist = Math.sqrt(dd), cos = (dx * n.x + dy * n.y + dz * n.z) / dist;
         if (cos <= 0 || world.trace(p, l.pos, zero, zero, tr).fraction < 1) continue;
-        const f = (rays * 2.2 * (look.glow ?? 1) * cos * (1 - dist / GLOW_REACH)) / (1 + (dist / 80) ** 2);
+        const f = (rays * 2.2 * (look.glow ?? 1) * cos * (1 - dist / glowReach)) / (1 + (dist / 80) ** 2);
         r += l.color[0] * f; g += l.color[1] * f; b += l.color[2] * f;
       }
-      const s = c.small ? 1 : stain(p, n);
+      const s = c.small ? 1 : look.indoor ? 0.94 + 0.06 * stain(p, n) : stain(p, n);
       val[o] = (r / rays + FLOOR[0]) * s; val[o + 1] = (g / rays + FLOOR[1]) * s; val[o + 2] = (b / rays + FLOOR[2]) * s; val[o + 3] = seen * Math.min(1, s * 0.96);
     }
     fill(val, ok, w, h);

@@ -11,7 +11,7 @@ import { rayVsBody, type BodyHit } from '../weapons/hitbox.ts';
 import { applyDamage } from '../weapons/damage.ts';
 import { brushExit, penetrate } from '../weapons/penetration.ts';
 import { stepPlayer, type StepContext } from './player-step.ts';
-import { BotBrain, type BotDifficulty } from './bot.ts';
+import { BotBrain, botMaxHit, type BotDifficulty } from './bot.ts';
 import { NavGrid } from './nav.ts';
 import { RULES, otherTeam, type GameMode, type MatchInfo, type RoundReason, type TeamId } from './rules.ts';
 
@@ -23,6 +23,8 @@ const HISTORY = 32;
 export const MAX_REWIND = 15;
 /** Unspent movement time a client may bank, in ticks: absorbs jitter, caps speed hacks. */
 const MAX_BUDGET = 14;
+/** Commands that may wait for the next tick, and for how many ticks in a row some may. */
+const MAX_WAITING = 2, MAX_BEHIND = 30;
 
 export interface SimPlayer {
   id: number;
@@ -71,6 +73,8 @@ export interface SimPlayer {
   budget: number;
   lastSeq: number;
   idleTicks: number;
+  /** Ticks in a row that ended with commands left over. */
+  behind: number;
   /** x, y, z, yaw, ducked, alive per tick. */
   hist: Float64Array;
   cmd: UserCmd;
@@ -171,7 +175,7 @@ export class GameSim {
       move: createPlayerMoveState(), armory: createArmory(), yaw: 0, pitch: 0, health: 0, armor: 0, helmet: false, kit: false,
       money: RULES.money.start, alive: false, spawnId: 0, diedAt: this.time, respawnAt: this.time, protectedUntil: 0, blindUntil: 0,
       kills: 0, deaths: 0, assists: 0, headshots: 0, shots: 0, hits: 0, ping: 0, action: '', actionStart: 0, hurtBy: new Map(),
-      queue: [], budget: MAX_BUDGET, lastSeq: 0, idleTicks: 0, hist: new Float64Array(HISTORY * 6), cmd: createCmd(),
+      queue: [], budget: MAX_BUDGET, lastSeq: 0, idleTicks: 0, behind: 0, hist: new Float64Array(HISTORY * 6), cmd: createCmd(),
     };
     this.players.push(p);
     if (this.match.mode === 'tdm' || this.match.phase === 'freeze') this.spawn(p);
@@ -620,6 +624,10 @@ export class GameSim {
         ran++;
         this.runCmd(p, p.cmd);
       }
+      // One command runs for each one that arrives, so whatever is left over now would delay everything this player does
+      // from here on. The time those commands stood for has passed: drop them, and the client corrects itself once.
+      p.behind = p.queue.length ? p.behind + 1 : 0;
+      if (p.queue.length > MAX_WAITING || p.behind > MAX_BEHIND) { p.queue.length = 0; p.behind = 0; }
       // A silent client still falls, and cannot hover by withholding commands.
       p.idleTicks = ran ? 0 : p.idleTicks + 1;
       if (p.idleTicks > 20 && p.alive) {
@@ -820,8 +828,9 @@ export class GameSim {
   private damage(att: SimPlayer, vic: SimPlayer, weapon: WeaponId, base: number, dist: number, group: HitGroup, pos: Vec3, dir: Vec3, wall: boolean): void {
     if (vic.protectedUntil > this.time) return;
     const before = vic.armor;
-    const dealt = applyDamage(vic, WEAPONS[weapon], base, dist, group);
+    let dealt = applyDamage(vic, WEAPONS[weapon], base, dist, group);
     vic.health += dealt; // hurt() subtracts it
+    if (att.isBot && weapon !== 'knife') dealt = Math.min(dealt, botMaxHit(this.options.difficulty));
     // Tagging and flinch: hits slow you down and jerk your aim, less so with armour.
     const covered = before > 0 && group !== 'leg' && (group !== 'head' || vic.helmet);
     // Never below half of running speed: a burst used to stack up and pin people to the spot.

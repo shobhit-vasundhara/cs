@@ -55,6 +55,6 @@ Changed for this game: rescaled, first-person sleeves and gloves repainted per t
 | characters/ct.glb | SWAT operator | jeandiz | https://sketchfab.com/3d-models/9e82fabf26194896b5ad4a364d864eab | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | characters/t.glb | FSB Operator | jeandiz | https://sketchfab.com/3d-models/43a561e941704eefb1ab0614be4f0049 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 
-Sounds, effect textures, painted skies, signs, and these folders in textures/ are generated in code by this project: corrugated, asphalt, street, tile, shutter, box, ruin, glyph, flag, jungle, panel, deck, regolith, case, snow, iceroad, ice, and the file brick/frost.jpg.
+Sounds, effect textures, painted skies, signs, and these folders in textures/ are generated in code by this project: corrugated, asphalt, street, tile, shutter, box, ruin, glyph, flag, jungle, panel, deck, regolith, case, snow, iceroad, ice, paint, marble, carpet, slatwood, teak, terrazzo, and the file brick/frost.jpg.
 
 The weapon icons in `ui/` are pictures rendered from the weapon models above and carry the same licences.

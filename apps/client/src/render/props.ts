@@ -3,6 +3,8 @@ import { compressModel } from './textures.ts';
 import { setSunlit } from './lightmap.ts';
 import { PROP_UNITS_PER_M, type PropModel, type PropPlacement } from '@sandline/shared/map/props.ts';
 
+const modelUrl = (base: string, id: PropModel) => `${base}/models/${id}/${id}.gltf`;
+
 /**
  * Load the map's CC0 glTF props and place them. Placement, scale and
  * collision come from the shared map; the model is centred on its own
@@ -13,7 +15,7 @@ export async function loadProps(app: pc.AppBase, base: string, props: PropPlacem
   const models = [...new Set(props.map((p) => p.model))];
   const containers = new Map<PropModel, pc.Asset>();
   await Promise.all(models.map((id) => new Promise<void>((resolve) => {
-    app.assets.loadFromUrl(`${base}/models/${id}/${id}.gltf`, 'container', (err, asset) => {
+    app.assets.loadFromUrl(modelUrl(base, id), 'container', (err, asset) => {
       if (err || !asset) { console.warn('[props] failed to load', id, err); return resolve(); }
       containers.set(id, asset);
       void compressModel(app.graphicsDevice, asset.resource as pc.ContainerResource).finally(resolve);
@@ -44,6 +46,17 @@ export async function loadProps(app: pc.AppBase, base: string, props: PropPlacem
     pivot.setLocalEulerAngles(0, p.yaw, 0);
   }
   return root;
+}
+
+/** Free the models that no map on the list `kept` places. Their entities must be gone. */
+export function freeProps(app: pc.AppBase, base: string, gone: PropPlacement[], kept: PropPlacement[]): void {
+  const stay = new Set(kept.map((p) => p.model));
+  for (const id of new Set(gone.map((p) => p.model))) {
+    const asset = stay.has(id) ? null : app.assets.getByUrl(modelUrl(base, id));
+    if (!asset) continue;
+    app.assets.remove(asset);
+    asset.unload();
+  }
 }
 
 function boundsOf(e: pc.Entity): pc.BoundingBox | null {

@@ -1,5 +1,7 @@
 import * as pc from 'playcanvas';
 
+interface P3 { x: number; y: number; z: number }
+
 /** Many textured, coloured quads in one draw call, rebuilt on the CPU. */
 export class QuadBatch {
   readonly entity: pc.Entity;
@@ -54,6 +56,19 @@ export class QuadBatch {
     p[o + 3] = cx + ax - bx; p[o + 4] = cy + ay - by; p[o + 5] = cz + az - bz;
     p[o + 6] = cx + ax + bx; p[o + 7] = cy + ay + by; p[o + 8] = cz + az + bz;
     p[o + 9] = cx - ax + bx; p[o + 10] = cy - ay + by; p[o + 11] = cz - az + bz;
+    this.paint(i, t, r, g, b, alpha);
+  }
+
+  /** Any four corners: along the bottom of the tile from left to right, then back along the top. */
+  corners(p0: P3, p1: P3, p2: P3, p3: P3, t: number, r: number, g: number, b: number, alpha: number): void {
+    if (this.n >= this.max) return;
+    const i = this.n++, p = this.pos;
+    let o = i * 12;
+    for (let k = 0; k < 4; k++) { const v = k === 0 ? p0 : k === 1 ? p1 : k === 2 ? p2 : p3; p[o++] = v.x; p[o++] = v.y; p[o++] = v.z; }
+    this.paint(i, t, r, g, b, alpha);
+  }
+
+  private paint(i: number, t: number, r: number, g: number, b: number, alpha: number): void {
     const u = (t % 8) / 8 + 0.002, v = Math.floor(t / 8) / 8 + 0.002, s = 0.121;
     // Written one by one: an array per quad would be thousands a second for the garbage collector.
     const q = this.uv, w = i * 8, c = this.col;

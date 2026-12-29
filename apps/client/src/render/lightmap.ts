@@ -13,7 +13,9 @@ const PAD = 1, WIDTH = 2048;
 export const LIGHT_SCALE = 2;
 
 /** A flat rectangle of texels. Texel (i, j) lies at o + u*i + v*j; the outermost ones lie on the edges, so neighbours match. */
-export interface Chart { x: number; y: number; w: number; h: number; o: Vec3; u: Vec3; v: Vec3; n: Vec3; a: Vec3; b: Vec3; s0: number; t0: number; ds: number; dt: number; small: boolean }
+export interface Chart { x: number; y: number; w: number; h: number; o: Vec3; u: Vec3; v: Vec3; n: Vec3; a: Vec3; b: Vec3; s0: number; t0: number; ds: number; dt: number; small: boolean;
+  /** Part of a curved surface: four texels, one for each corner, with the surface's own directions there. */
+  corners?: { p: Vec3[]; n: Vec3[] } }
 
 /**
  * All light on the map, worked out ahead of time by `npm run bake` (tools/bake-light.ts) and stored in one texture:
@@ -57,6 +59,14 @@ export class Lightmap {
     };
     this.charts.push(c);
     return c;
+  }
+
+  /** Four corners of a curved surface, in order round it. Neighbours agree at the corners they share, so no edge shows. */
+  patch(p: Vec3[], n: Vec3[], uv: number[]): void {
+    const d = (a: Vec3, b: Vec3) => vec3(a.x - b.x, a.y - b.y, a.z - b.z);
+    const c: Chart = { x: 0, y: 0, w: 2, h: 2, n: n[0], a: n[1], b: n[2], s0: 0, t0: 0, ds: 1, dt: 1, small: true, o: p[0], u: d(p[1], p[0]), v: d(p[3], p[0]), corners: { p, n } };
+    this.charts.push(c);
+    for (const [s, t] of [[0, 0], [1, 0], [1, 1], [0, 1]]) { this.pending.push({ uv, at: uv.length, chart: c, s, t }); uv.push(0, 0); }
   }
 
   /** Append a polygon's lightmap coordinates to `uv` (filled in by `pack`). */

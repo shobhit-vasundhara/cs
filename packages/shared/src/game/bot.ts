@@ -14,6 +14,14 @@ interface Skill {
   aimError: number;
   /** Error decay rate (1/s). */
   settle: number;
+  /** Aim error (deg) that never settles; a new one with every burst. */
+  wobble: number;
+  /** How far (s) the aim trails behind someone who moves. */
+  lag: number;
+  /** Pause between bursts (s). */
+  rest: [number, number];
+  /** Most health one bullet takes, so that nobody dies to a single lucky shot. */
+  maxHit: number;
   turnSpeed: number;
   headshotChance: number;
   burst: [number, number];
@@ -23,10 +31,13 @@ interface Skill {
 }
 
 const SKILL: Record<BotDifficulty, Skill> = {
-  easy: { reaction: [0.65, 0.95], aimError: 10, settle: 1.6, turnSpeed: 260, headshotChance: 0.04, burst: [2, 4], fireCone: 4, recoil: 0.3 },
-  normal: { reaction: [0.38, 0.62], aimError: 6.5, settle: 2.4, turnSpeed: 400, headshotChance: 0.1, burst: [3, 5], fireCone: 2.5, recoil: 0.5 },
-  hard: { reaction: [0.2, 0.34], aimError: 3, settle: 4, turnSpeed: 720, headshotChance: 0.28, burst: [3, 6], fireCone: 1.5, recoil: 0.8 },
+  easy: { reaction: [0.9, 1.4], aimError: 11, settle: 1.4, wobble: 2.2, lag: 0.18, rest: [0.6, 1.1], maxHit: 18, turnSpeed: 220, headshotChance: 0, burst: [2, 3], fireCone: 4, recoil: 0.3 },
+  normal: { reaction: [0.6, 0.95], aimError: 8, settle: 2.1, wobble: 1.35, lag: 0.11, rest: [0.45, 0.85], maxHit: 24, turnSpeed: 320, headshotChance: 0, burst: [2, 4], fireCone: 2.5, recoil: 0.45 },
+  hard: { reaction: [0.35, 0.55], aimError: 5, settle: 3, wobble: 0.9, lag: 0.07, rest: [0.3, 0.55], maxHit: 32, turnSpeed: 560, headshotChance: 0.12, burst: [3, 5], fireCone: 1.8, recoil: 0.7 },
 };
+
+/** Most health one bullet from a bot takes. */
+export const botMaxHit = (d: BotDifficulty): number => SKILL[d].maxHit;
 
 const SIGHT_RANGE = 3500;
 const FOV_COS = Math.cos((70 * Math.PI) / 180);
@@ -43,8 +54,11 @@ export class BotBrain {
   private reactAt = 0;
   private errYaw = 0;
   private errPitch = 0;
+  private wobYaw = 0;
+  private wobPitch = 0;
   private aimHead = false;
   private burstLeft = 0;
+  private burstClip = 0;
   private nextBurstAt = 0;
   private readonly lastPos = vec3();
   private stuck = 0;
@@ -91,15 +105,14 @@ export class BotBrain {
 
   pickGun(team: TeamId): WeaponId {
     const r = this.rng.next();
-    return r < 0.12 ? 'awp' : r < 0.3 ? 'mp5' : team === 'T' ? 'ak47' : 'm4a1';
+    return r < 0.3 ? 'mp5' : team === 'T' ? 'ak47' : 'm4a1';
   }
 
   buy(sim: GameSim, me: SimPlayer): void {
     const rifle: WeaponId = me.team === 'T' ? 'ak47' : 'm4a1';
     if (!me.armory.slots[0]) {
       const eco = me.money < 2400 && sim.match.round > 2;
-      if (me.money >= 5900 && this.rng.next() < 0.3) sim.buy(me, 'awp');
-      else if (me.money >= WEAPONS[rifle].price + 650) sim.buy(me, rifle);
+      if (me.money >= WEAPONS[rifle].price + 650) sim.buy(me, rifle);
       else if (!eco && me.money >= 2150) sim.buy(me, 'mp5');
     }
     if (me.money >= 1000) sim.buy(me, 'vesthelm'); else sim.buy(me, 'vest');
@@ -154,7 +167,8 @@ export class BotBrain {
     const held = me.armory.slots[me.armory.active]!, def = WEAPONS[held.id], em = enemy.move;
     if (this.target !== enemy.id) {
       this.target = enemy.id;
-      this.reactAt = t + this.rng.range(skill.reaction[0], skill.reaction[1]) * (t < this.alertUntil ? 0.6 : 1);
+      this.reactAt = t + this.rng.range(skill.reaction[0], skill.reaction[1]) * (t < this.alertUntil ? 0.8 : 1);
+      this.wobble(skill);
       this.errYaw = this.rng.range(-1, 1) * skill.aimError;
       this.errPitch = this.rng.range(-0.6, 0.6) * skill.aimError;
       this.aimHead = this.rng.next() < skill.headshotChance;
@@ -162,9 +176,9 @@ export class BotBrain {
     }
     this.lastSeen.x = em.pos.x; this.lastSeen.y = em.pos.y; this.lastSeen.z = em.pos.z;
     this.lastSeenAt = t;
-    this.tgt.x = em.pos.x;
+    this.tgt.x = em.pos.x - em.vel.x * skill.lag;
     this.tgt.y = em.pos.y + (this.aimHead ? (em.ducked ? 41 : 63.5) : em.ducked ? 32 : 50);
-    this.tgt.z = em.pos.z;
+    this.tgt.z = em.pos.z - em.vel.z * skill.lag;
     sim.eyePos(me, this.eye);
     const flat = dist(this.tgt, this.eye);
     const wantYaw = yawTo(this.eye, this.tgt) - me.armory.punchYaw * skill.recoil;
@@ -172,8 +186,8 @@ export class BotBrain {
     const decay = Math.exp(-skill.settle * TICK_DT);
     this.errYaw *= decay;
     this.errPitch *= decay;
-    me.yaw = approachAngle(me.yaw, wantYaw + this.errYaw, skill.turnSpeed * TICK_DT);
-    me.pitch = clamp(approach(me.pitch, wantPitch + this.errPitch, skill.turnSpeed * TICK_DT), -89, 89);
+    me.yaw = approachAngle(me.yaw, wantYaw + this.errYaw + this.wobYaw, skill.turnSpeed * TICK_DT);
+    me.pitch = clamp(approach(me.pitch, wantPitch + this.errPitch + this.wobPitch, skill.turnSpeed * TICK_DT), -89, 89);
 
     const awp = def.model.kind === 'sniper';
     if (awp && me.armory.zoom === 0 && flat > 300 && me.armory.time >= me.armory.nextAttack) this.tap(cmd, Btn.ATTACK2);
@@ -181,15 +195,17 @@ export class BotBrain {
     const speed = Math.hypot(me.move.vel.x, me.move.vel.z);
     const ready = sim.options.botsShoot && t >= this.reactAt && off < skill.fireCone + 600 / Math.max(flat, 200) && (!awp || (speed < 20 && (me.armory.zoom > 0 || flat < 300)));
     if (held.id === 'knife') { this.walkTo(me, em.pos, cmd); if (flat < 60) cmd.buttons |= Btn.ATTACK; return; }
+    // Count a burst by the rounds that left the gun, not by the ticks the trigger was down.
+    if (this.burstLeft > 0 && held.clip < this.burstClip) {
+      this.burstLeft -= this.burstClip - held.clip;
+      if (this.burstLeft <= 0) { this.nextBurstAt = t + this.rng.range(skill.rest[0], skill.rest[1]); this.wobble(skill); }
+    }
+    this.burstClip = held.clip;
     if (ready && held.clip > 0) {
-      if (this.burstLeft <= 0 && t >= this.nextBurstAt) this.burstLeft = def.semi ? this.rng.int(2, 4) : flat < 400 ? 12 : this.rng.int(skill.burst[0], skill.burst[1]);
+      if (this.burstLeft <= 0 && t >= this.nextBurstAt) this.burstLeft = def.semi ? this.rng.int(2, 4) : flat < 250 ? skill.burst[1] : this.rng.int(skill.burst[0], skill.burst[1]);
       if (this.burstLeft > 0) {
         this.pulse = !this.pulse;
-        if (!def.semi || this.pulse) {
-          cmd.buttons |= Btn.ATTACK;
-          if (me.armory.time >= me.armory.nextAttack) this.burstLeft--;
-        }
-        if (this.burstLeft <= 0) this.nextBurstAt = t + this.rng.range(0.22, 0.45);
+        if (!def.semi || this.pulse) cmd.buttons |= Btn.ATTACK;
         if (this.crouchFire) cmd.buttons |= Btn.DUCK;
         return;
       }
@@ -200,6 +216,11 @@ export class BotBrain {
     if (t > this.strafeAt) { this.strafe = -this.strafe; this.strafeAt = t + this.rng.range(0.35, 0.9); }
     cmd.side = this.strafe;
     if (this.stuckTicks(me) > 12) { this.strafe = -this.strafe; this.stuck = 0; }
+  }
+
+  private wobble(skill: Skill): void {
+    this.wobYaw = this.rng.range(-1, 1) * skill.wobble;
+    this.wobPitch = this.rng.range(-0.5, 0.5) * skill.wobble;
   }
 
   private throwNade(sim: GameSim, me: SimPlayer, cmd: UserCmd, skill: Skill): void {

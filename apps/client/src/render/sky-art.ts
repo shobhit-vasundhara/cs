@@ -1,5 +1,5 @@
 /** Painted skies: each is a function of the direction one looks in, so the game and the light baker see the same one. */
-export type SkyArt = 'neon' | 'temple' | 'moon' | 'polar';
+export type SkyArt = 'neon' | 'temple' | 'moon' | 'polar' | 'office';
 /** What a sky gives as soft light: its own colours times `gain`, plus an even `fill`; `ground` comes from below. */
 export interface Ambient { gain: number; fill: readonly [number, number, number]; ground: readonly [number, number, number]; /** Share of colour taken out. */ mute: number }
 
@@ -55,6 +55,13 @@ const SKIES: Record<SkyArt, (x: number, y: number, z: number, px: number, py: nu
     }
     const band = Math.exp(-((x * 0.5 + y * 0.62 - z * 0.6) ** 2) * 16), dust = band > 0.04 ? noise(x * 5, y * 5, z * 5, 5) : 0, s = stars(px, py, y, 0.0012 + band * 0.004) * 1.6, m = band * step(0.35, 0.8, dust) * 0.085;
     return [s + m * 1.05 + 0.002, s + m * 0.92 + 0.002, s * 1.08 + m * 1.15 + 0.004];
+  },
+  /** A lit room, never seen itself: only its reflections and its light on people. */
+  office(x, y, z) {
+    if (y < 0) return blend([0.6, 0.55, 0.47], [0.42, 0.38, 0.33], -y);
+    const k = 1 / (y + 0.08), a = Math.abs(((x * k * 0.7 + 9.5) % 1) - 0.5), b = Math.abs(((z * k * 0.7 + 9.5) % 1) - 0.5), lamp = y > 0.12 && Math.hypot(a, b) < 0.1 ? 2.2 : 0;
+    const wall = 0.76 + 0.24 * step(-0.9, 0.9, Math.sin(Math.atan2(x, z) * 3)), c = blend([0.6 * wall, 0.54 * wall, 0.45 * wall], [0.72, 0.67, 0.6], step(0.15, 0.45, y));
+    return [c[0] + lamp, c[1] + lamp * 0.93, c[2] + lamp * 0.8];
   },
   /** Polar night: curtains of light, the last red of a sun that will not rise. */
   polar(x, y, z, px, py) {

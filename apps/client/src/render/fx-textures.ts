@@ -50,8 +50,8 @@ const heat = (t: number, o: number[]) => { o[0] = 0.55 + 0.45 * ramp(0, 0.35, t)
  * Tiles of the effect sheet (8 x 8). `SHEET` names the first of several: other shapes of the same thing, or the frames
  * of a short film.
  */
-export const TILE = { puff: 0, wisp: 1, spark: 2, glow: 3, hole: 4, holeMetal: 5, holeWood: 6, scorch: 7, blood0: 8, blood1: 9, ring: 10, drop: 11, chip: 12, tracer: 13, fire: 14, dust: 15 } as const;
-export const SHEET = { smoke: [16, 4], burst: [20, 4], plume: [24, 4], dust: [28, 8], fire: [36, 8], mist: [44, 4] } as const;
+export const TILE = { puff: 0, wisp: 1, spark: 2, glow: 3, hole: 4, holeMetal: 5, holeWood: 6, scorch: 7, blood0: 8, blood1: 9, ring: 10, drop: 11, chip: 12, tracer: 13, fire: 14, dust: 15, streak: 52 } as const;
+export const SHEET = { smoke: [16, 4], burst: [20, 4], plume: [24, 4], dust: [28, 8], fire: [36, 8], mist: [44, 4], star: [48, 4] } as const;
 
 /** What particles are drawn with, unlit, in the world and in front of the gun. */
 export function fxMaterial(device: pc.GraphicsDevice, additive: boolean): pc.StandardMaterial {
@@ -121,6 +121,22 @@ export function fxAtlas(device: pc.GraphicsDevice): pc.Texture {
       heat(sat(d * 0.75 + ramp(0.42, 0, r) * 0.6), q);
       q[3] = ramp(0, 0.6, d) * 0.9 + ramp(0.5, 0, r) * 0.35;
     });
+    // The flash the shooter sees: a small white heart and a few sharp spikes of uneven length.
+    for (let k = 0; k < SHEET.star[1]; k++) {
+      const spikes = Array.from({ length: 5 + (k & 1) }, (_, i, a = (i + (rnd() - 0.5) * 0.55) / (5 + (k & 1))) => ({ a: a * 6.2832 + k * 0.7, long: i % 2 ? 0.45 + rnd() * 0.2 : 0.72 + rnd() * 0.24, wide: 0.075 + rnd() * 0.05 }));
+      film(SHEET.star[0] + k, (x, y, q) => {
+        const n = N(x * 0.5 + k * 0.29, y * 0.5 + k * 0.13) - 0.5, core = 1 - Math.hypot(x, y) / 0.34;
+        let d = core;
+        for (const { a, long, wide } of spikes) {
+          const u = x * Math.cos(a) + y * Math.sin(a), v = Math.abs(y * Math.cos(a) - x * Math.sin(a) + n * 0.07 * u);
+          if (u > 0 && u < long) d = Math.max(d, (1 - u / long) * (1 - v / (wide * (1.15 - u / long))) * 0.95);
+        }
+        heat(sat(d * 1.25 + 0.12), q);
+        q[3] = ramp(0, 0.42, d + n * 0.12);
+      });
+    }
+    // Left by a fast blade: bright along the point, nothing at the handle. The same from side to side, so that pieces join up.
+    { const d = img.data; for (let y = 0, k = 0; y < T; y++) for (let x = 0; x < T; x++, k += 4) { const t = x / T; d[k] = d[k + 1] = d[k + 2] = 255; d[k + 3] = 255 * ramp(0.05, 0.9, t) ** 1.6 * ramp(1, 0.95, t); } g.putImageData(img, (TILE.streak % 8) * T, Math.floor(TILE.streak / 8) * T); }
     // Seen from the side: gas shooting out to the right, torn more and more on its way.
     for (let k = 0; k < SHEET.plume[1]; k++) film(SHEET.plume[0] + k, (x, y, q) => {
       const t = (x + 1) / 2, n = N(t * 0.5 + k * 0.27, y * 0.36 + k * 0.53) - 0.5, wide = 0.1 + 0.42 * Math.sqrt(t) * (1 - t * 0.72);

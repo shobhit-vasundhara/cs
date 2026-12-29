@@ -3,6 +3,7 @@ import type { MapDef } from '@sandline/shared/map/types.ts';
 import { groundAt } from './floor.ts';
 import { dressFittings, dressWorks } from './decor-industrial.ts';
 import { dressMoon, dressNeon, dressPolar, dressTemple } from './decor-worlds.ts';
+import { dressOffice, officeMaterials } from './decor-office.ts';
 import { buildBackdrop } from './backdrop.ts';
 import { Glow } from './glow.ts';
 import { themeOf } from './themes.ts';
@@ -57,6 +58,20 @@ export class Batcher {
     }
     const verts = [a, b, c, d].map((v) => vec3(v.x, v.y, v.z));
     this.light.add(verts, this.light.chart(verts, vec3(n.x, n.y, n.z), true), g.uv1);
+    if (!THIN.has(mat) && !GLOW.has(mat)) for (const t of [[a, b, c], [a, c, d]]) for (const v of t) this.light.occluders.push(v.x, v.y, v.z);
+    g.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+
+  /** Piece of a curved surface with its own direction at each corner; `uv` overrides the flat mapping. */
+  patch(mat: string, p: pc.Vec3[], n: pc.Vec3[], uv?: readonly (readonly [number, number])[]): void {
+    const [a, b, c, d] = p, g = this.g(`${mat}|${Math.floor((a.x + c.x) / 2 / CHUNK)},${Math.floor((a.z + c.z) / 2 / CHUNK)}`), base = g.pos.length / 3, ts = this.texScale(mat);
+    const f = new pc.Vec3().cross(c.clone().sub(a), d.clone().sub(b)), ax = Math.abs(f.x), ay = Math.abs(f.y), az = Math.abs(f.z);
+    p.forEach((v, i) => {
+      g.pos.push(v.x, v.y, v.z); g.nrm.push(n[i].x, n[i].y, n[i].z);
+      if (uv) g.uv.push(uv[i][0], uv[i][1]); else if (ay >= ax && ay >= az) g.uv.push(v.x / ts, v.z / ts); else if (ax >= az) g.uv.push(v.z / ts, v.y / ts); else g.uv.push(v.x / ts, v.y / ts);
+    });
+    const V = (q: pc.Vec3) => vec3(q.x, q.y, q.z);
+    this.light.patch(p.map(V), n.map(V), g.uv1);
     if (!THIN.has(mat) && !GLOW.has(mat)) for (const t of [[a, b, c], [a, c, d]]) for (const v of t) this.light.occluders.push(v.x, v.y, v.z);
     g.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
@@ -122,9 +137,9 @@ export function hash(x: number, z: number, salt: number): number {
 
 /** Materials made here, without a picture of the set. */
 const PLAIN = new Set(['void', 'cable', 'glass', 'glowWarm', 'glowCool', 'hazard', 'leaf']);
-const GLOW = new Set(['glowWarm', 'glowCool']);
+const GLOW = new Set(['glowWarm', 'glowCool', 'o:led', 'o:lens', 'o:screens']);
 /** Throws no shadow of its own. */
-const THIN = new Set(['drift', 'cable', 'hazard', 'snow', 'moss', 'leaf', 'ice']);
+const THIN = new Set(['drift', 'cable', 'hazard', 'snow', 'moss', 'leaf', 'ice', 'o:bush', 'o:plant', 'o:art', 'o:fluted']);
 const AWNING_MATS = ['clothCream', 'clothSand'];
 
 export function buildDecor(
@@ -135,11 +150,12 @@ export function buildDecor(
   const tr = createTrace();
   const zero = vec3(), ground = groundAt(map);
   const solid = (x: number, y: number, z: number) => world.testPosition(vec3(x, y, z), zero, zero, tr);
-  const B = new Batcher((m) => (m.startsWith('cloth') || PLAIN.has(m) ? 64 : texScale(m === 'drift' ? 'sand' : m)), light);
+  const B = new Batcher((m) => (m.startsWith('cloth') || m.startsWith('o:') || PLAIN.has(m) ? 64 : texScale(m === 'drift' ? 'sand' : m)), light);
 
   const look = themeOf(map), G = new Glow(light);
   buildBackdrop(G, map, look);
-  if (look.dress === 'works') dressWorks(B, map, world, ground);
+  if (look.dress === 'office') dressOffice(B, G, map);
+  else if (look.dress === 'works') dressWorks(B, map, world, ground);
   else if (look.dress === 'polar') { dressWorks(B, map, world, ground, G); dressPolar(B, map, world, ground); }
   else if (look.dress !== 'town') {
     ({ neon: dressNeon, temple: dressTemple, moon: dressMoon })[look.dress](B, G, map, world, ground);
@@ -239,6 +255,7 @@ export function buildDecor(
 
   return (materials) => {
   const extra = extraMaterials(app.graphicsDevice, materials);
+  if (look.dress === 'office') for (const [k, m] of officeMaterials(app.graphicsDevice, materials)) extra.set(k, m);
   const root = new pc.Entity('decor');
   for (const [chunk, g] of B.groups) {
     const key = chunk.split('|')[0];
@@ -267,7 +284,7 @@ export function buildDecor(
 }
 
 /** Site letter with an arrow, sprayed on a wall. */
-function sign(app: pc.AppBase, s: NonNullable<MapDef['signs']>[number], sunAt: (x: number, y: number, z: number) => boolean, letters: 'paint' | 'light' = 'paint'): pc.Entity {
+function sign(app: pc.AppBase, s: NonNullable<MapDef['signs']>[number], sunAt: (x: number, y: number, z: number) => boolean, letters: 'paint' | 'light' | 'clean' = 'paint'): pc.Entity {
   const c = document.createElement('canvas');
   c.width = c.height = 256;
   const g = c.getContext('2d')!;
@@ -285,7 +302,7 @@ function sign(app: pc.AppBase, s: NonNullable<MapDef['signs']>[number], sunAt: (
   // Worn paint: bite small holes out of the shape.
   g.resetTransform();
   g.globalCompositeOperation = 'destination-out';
-  for (let i = 0; i < 260; i++) { g.globalAlpha = 0.25 + hash(i, s.x, 1) * 0.6; g.beginPath(); g.arc(hash(i, s.z, 2) * 256, hash(i, s.x, 3) * 256, 1 + hash(i, s.z, 4) * 5, 0, 7); g.fill(); }
+  if (letters !== 'clean') for (let i = 0; i < 260; i++) { g.globalAlpha = 0.25 + hash(i, s.x, 1) * 0.6; g.beginPath(); g.arc(hash(i, s.z, 2) * 256, hash(i, s.x, 3) * 256, 1 + hash(i, s.z, 4) * 5, 0, 7); g.fill(); }
   const tex = new pc.Texture(app.graphicsDevice, { name: `sign-${s.text}`, width: 256, height: 256, format: pc.PIXELFORMAT_RGBA8, mipmaps: true, addressU: pc.ADDRESS_CLAMP_TO_EDGE, addressV: pc.ADDRESS_CLAMP_TO_EDGE });
   tex.setSource(c);
   const m = new pc.StandardMaterial();

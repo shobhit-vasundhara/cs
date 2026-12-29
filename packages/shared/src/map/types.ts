@@ -1,5 +1,6 @@
 import type { Vec3 } from '../math/vec3.ts';
 import type { Brush } from '../physics/brush.ts';
+import type { Piece, Soffit } from './furniture.ts';
 import type { PropPlacement } from './props.ts';
 
 export type Team = 'T' | 'CT' | 'any';
@@ -24,7 +25,7 @@ export interface Zone {
 }
 
 /** An electric lamp. Its light is baked; `color` is linear, brightness included. */
-export interface Lamp { pos: Vec3; color: [number, number, number]; kind: 'pendant' | 'tube' | 'wall'; /** Way it faces (wall) or runs (tube, 0 = along X), degrees. */ yaw?: number }
+export interface Lamp { pos: Vec3; color: [number, number, number]; kind: 'pendant' | 'tube' | 'wall' | 'down' | 'spot' | 'cove'; /** Way it faces (wall) or runs (tube, 0 = along X), degrees. */ yaw?: number }
 /** Roof truss between two points at the height of its upper beam. Looks only, so keep it out of reach. */
 export interface Truss { a: Vec3; b: Vec3; h: number }
 /** Pipe run through the given points. Looks only: out of reach or flat against a wall. */
@@ -33,7 +34,7 @@ export interface Pipe { points: Vec3[]; r: number; material: string }
 export interface MapDef {
   name: string;
   /** Sets colours, fog, sun strength and the kind of dressing on the walls. */
-  theme?: 'desert' | 'industrial' | 'neon' | 'temple' | 'moon' | 'polar';
+  theme?: 'desert' | 'industrial' | 'neon' | 'temple' | 'moon' | 'polar' | 'office';
   /** Camera behind the menu. */
   view: { pos: Vec3; yaw: number; pitch: number };
   lamps?: Lamp[];
@@ -51,4 +52,7 @@ export interface MapDef {
   signs?: { text: string; x: number; y: number; z: number; yaw: number; arrow: 'left' | 'right' | 'up' }[];
   /** Rendered models; their collision brushes are already in `brushes`. */
   props?: PropPlacement[];
+  /** Office furniture and lowered ceilings; their collision is in `brushes` too. */
+  pieces?: Piece[];
+  soffits?: Soffit[];
 }

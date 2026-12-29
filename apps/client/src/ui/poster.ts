@@ -55,6 +55,13 @@ const half = (x: number, r: number) => `M${x - r} ${FLOOR + 20}v-20a${r} ${r * 0
 const rocket = (x: number, h: number) => { const y = FLOOR - h; return `M${x} ${y}Q${x + 46} ${y + 70} ${x + 44} ${y + 150}V${FLOOR - 60}l40 90h-34l-12 -40h-76l-12 40h-34l40 -90V${y + 150}Q${x - 46} ${y + 70} ${x} ${y}z`; };
 const pine = (x: number, h: number) => Array.from({ length: 5 }, (_, i) => { const y = FLOOR - h + (i * h) / 6.2, w = h * (0.09 + i * 0.055); return poly(x, y, x + w, y + h / 3.6, x - w, y + h / 3.6); }).join('') + rect(x - 7, FLOOR - h * 0.1, 14, h * 0.1 + 30);
 
+/** Column that opens like a trumpet over a round bench. */
+const trumpet = (x: number, w: number, h: number) => { const y = FLOOR - h; return `M${x - w} ${y}H${x + w}Q${x + 16} ${y + 40} ${x + 13} ${y + h * 0.55}V${FLOOR + 40}H${x - 13}V${y + h * 0.55}Q${x - 16} ${y + 40} ${x - w} ${y}z${rect(x - w * 0.42, FLOOR - 70, w * 0.84, 60)}${rect(x - w * 0.95, FLOOR - 24, w * 1.9, 18)}${[-0.34, -0.16, 0.02, 0.2, 0.36].map((k, i) => disc(x + k * w, FLOOR - 78 - (i % 2) * 9, w * 0.15)).join('')}`; };
+/** Desk with a screen and a chair in front of it. */
+const desk = (x: number, w: number) => rect(x, FLOOR - 84, w, 10) + poly(x + 14, FLOOR - 76, x + 34, FLOOR - 76, x + 64, FLOOR + 20, x + 44, FLOOR + 20) + poly(x + w - 34, FLOOR - 76, x + w - 14, FLOOR - 76, x + w - 44, FLOOR + 20, x + w - 64, FLOOR + 20) + rect(x + w * 0.2, FLOOR - 150, w * 0.26, 50) + rect(x + w * 0.31, FLOOR - 102, 10, 20) + rect(x + w * 0.62, FLOOR - 160, 58, 90) + rect(x + w * 0.62 + 24, FLOOR - 70, 10, 60) + rect(x + w * 0.62 - 8, FLOOR - 14, 74, 8);
+/** Lamp like an 8 that hangs between the columns. */
+const EIGHT = `${disc(700, 190, 100)}${disc(700, 190, 74)}${disc(900, 190, 100)}${disc(900, 190, 74)}${rect(696, 60, 8, 32)}${rect(896, 60, 8, 32)}`;
+
 const DUNE: Look = { sky: ['#2b2a45', '#7c3f54', '#cf6243', '#f29a4f'], sun: '#ffe3a3', far: '#a34c43', near: '#5c2d3f', ground: '#2d1a2e', ink: '#160f1f', tone: '#4d2a38', lit: '#ffb968' };
 const SCENES: Record<MapId, Scene> = {
   de_dust2: {
@@ -92,6 +99,18 @@ const SCENES: Record<MapId, Scene> = {
     far: 'M-20 760L150 520L280 620L470 400L700 640L860 540L1030 660L1230 430L1420 610L1620 480V920H-20z',
     near: `${pine(40, 330)}${pine(170, 250)}${pine(1420, 300)}${pine(1550, 380)}${wagon(230, 400, 160)}${wagon(652, 300, 130)}${wagon(1000, 340, 165)}${mast(960, 420)}${rect(-20, 758, 1660, 7)}`,
     who: [['run', 420, 1.05], ['rifle', 1000, 0.98, true]],
+  },
+  de_office: {
+    look: { sky: ['#2a211d', '#5c4334', '#a87c55', '#e2bd8a'], sun: '#fff3d6', far: '#7d5b43', near: '#3a2a24', ground: '#1d1513', ink: '#120d0c', tone: '#493429', lit: '#ffd79a' }, at: [800, 380, 145],
+    far: `${rect(-20, 120, 1640, 16)}${holes(60, 230, 4, 130, 84, 300)}${holes(1040, 230, 4, 130, 84, 300)}${block(-20, 1640, 96)}`,
+    near: `${rect(-20, -20, 1640, 90)}${trumpet(290, 170, 660)}${trumpet(1330, 170, 660)}${desk(500, 260)}${desk(850, 260)}`,
+    who: [['crouch', 180, 1.08], ['rifle', 900, 1.05, true]],
+  },
+  de_office2: {
+    look: { sky: ['#1f2024', '#3f4148', '#8a7a66', '#e6cfa6'], sun: '#fff6e2', far: '#6d5a48', near: '#2f2a28', ground: '#191615', ink: '#100e0d', tone: '#463a31', lit: '#ffe0ad' }, at: [800, 400, 135],
+    far: `${rect(-20, 110, 1640, 14)}${holes(40, 250, 3, 130, 84, 280)}${holes(1200, 250, 3, 130, 84, 280)}${block(-20, 1640, 96)}`,
+    near: `${rect(-20, -20, 1640, 80)}${EIGHT}${trumpet(120, 150, 660)}${trumpet(1490, 150, 660)}${desk(560, 240)}${desk(820, 240)}`,
+    who: [['rifle', 240, 1.05], ['crouch', 960, 1.1, true]],
   },
 };
 

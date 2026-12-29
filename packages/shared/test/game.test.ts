@@ -174,6 +174,22 @@ test('bomb round: plant, then defuse; money and score follow', () => {
   assert.ok(ct.money > t.money);
 });
 
+test('a bot never kills a healthy player with one bullet, whatever the gun and the skill', () => {
+  for (const difficulty of ['easy', 'normal', 'hard'] as const) {
+    const { sim, human, bot, run } = duel();
+    sim.options.difficulty = difficulty;
+    place(human, LONG_A.x, 0.25, LONG_A.z);
+    place(bot, LONG_A.x - 90, 0.25, LONG_A.z);
+    for (const gun of ['awp', 'ak47', 'deagle'] as const) for (const group of ['head', 'chest'] as const) {
+      human.health = 100; human.armor = 0; human.helmet = false; human.alive = true;
+      (sim as unknown as { damage(...a: unknown[]): void }).damage(bot, human, gun, 115, 100, group, { ...human.move.pos }, { x: 1, y: 0, z: 0 }, false);
+      const ev = run(1);
+      assert.ok(human.alive && human.health >= 50, `${difficulty} ${gun} ${group}: ${human.health} left`);
+      assert.ok(ev.some((e) => e.type === 'damage' && e.victim === human.id));
+    }
+  }
+});
+
 test('bots play full rounds and every hotspot is walkable', () => {
   const sim = new GameSim(buildDust(), { mode: 'bomb', difficulty: 'normal', botsShoot: true, seed: 2 });
   for (const s of sim.map.hotspots!) assert.ok(!sim.world.testPosition(vec3(s.x, s.y + 0.25, s.z), STAND_MINS, STAND_MAXS, createTrace()), `hotspot ${JSON.stringify(s)}`);

@@ -39,6 +39,9 @@ const RUN_SPEED = 150; // footsteps are silent below this, as in CS
 
 /** After dying, the camera looks at the killer this long. */
 const DEATH_VIEW = 1.6;
+/** Seconds a body lies there, and then takes to sink away. */
+const BODY_TIME = 6, BODY_SINK = 1.5;
+const BODY_MIN = vec3(-8, 0, -8), BODY_MAX = vec3(8, 16, 8);
 type SpecView = 'eye' | 'chase' | 'free';
 const VIEW_NAME: Record<SpecView, string> = { eye: 'first person', chase: 'third person', free: 'free camera' };
 /** Who can be joined. `spec` only watches. */
@@ -51,7 +54,9 @@ export interface GameDeps {
   audio: AudioEngine; hud: Hud; characters: CharacterLibrary; weapons: WeaponLibrary;
 }
 
-interface Remote { sunIn: number; poseIn: number; sawAt: number; lookIn: number; lag: number; char: Character; step: number; seenUntil: number; view: RemoteView; spawnId: number; pool: boolean }
+interface Remote { sunIn: number; poseIn: number; sawAt: number; lookIn: number; lag: number; char: Character; step: number; seenUntil: number; view: RemoteView; spawnId: number; pool: boolean; body: Body | null }
+/** A dead player's body: the match stops moving it at death, so its fall is worked out here. */
+interface Body { x: number; y: number; z: number; yaw: number; vx: number; vy: number; vz: number; at: number; rest: boolean }
 
 /**
  * Presentation: feeds local input into the NetClient and turns predicted and
@@ -152,6 +157,7 @@ export class ClientGame {
       deps.audio.play('ui', null, 0.6);
     });
     input.onAction('inspect', () => deps.viewmodel.inspect(this.time));
+    deps.viewmodel.onRack = () => { if (this.net) deps.audio.play('bolt', null, 0.5, 0, 1.05); };
     input.onAction('flashlight', () => {
       if (!this.net?.alive) return;
       this.torch.enabled = !this.torch.enabled;
@@ -550,6 +556,7 @@ export class ClientGame {
     }
     this.d.fx.impact({ ...tr.endPos }, { ...tr.normal }, 'knife');
     this.d.audio.play('knife:hit', null, 0.45, 0.05);
+    this.d.viewmodel.onMeleeHit();
   }
 
   private reloadSound(w: WeaponId, d: number, pos: Vec3 | null, v: number): void {
@@ -603,6 +610,7 @@ export class ClientGame {
         this.world.trace(vec3(e.pos.x, e.pos.y, e.pos.z), far, z, z, this.tr);
         const wall = this.tr.fraction < 1 && !this.tr.startSolid ? { pos: { ...this.tr.endPos }, normal: { ...this.tr.normal } } : null;
         if (e.weapon !== 'he' && e.weapon !== 'c4') fx.blood(e.pos, e.dir, e.group === 'head', wall, this.floor(e.pos.x, floor + 20, e.pos.z));
+        if (e.weapon === 'knife' && e.attacker === (this.shown >= 0 ? this.shown : me)) this.d.viewmodel.onMeleeHit();
         if (e.attacker === me) { hud.hitmark(now, false, e.group === 'head'); audio.play(e.group === 'head' ? 'hit:head' : 'hit', null, 0.5); }
         audio.play(e.group === 'head' ? 'headshot' : 'flesh', e.pos, e.group === 'head' ? 1.1 : 0.7);
         break;
@@ -614,7 +622,8 @@ export class ClientGame {
           this.killer = e.killer === me ? '' : `Killed by ${this.name(e.killer)} with ${e.weapon === 'fall' ? 'gravity' : WEAPONS[e.weapon].name}`;
           this.watching = e.killer === me ? -1 : e.killer;
         } else {
-          this.remotes.get(e.victim)?.char.die(this.remotes.get(e.victim)!.view.yaw);
+          const r = this.remotes.get(e.victim);
+          if (r) this.drop(r);
           if (e.killer === me) { hud.hitmark(now, true, e.headshot); audio.play('killed', null, 0.65); }
         }
         break;
@@ -708,7 +717,7 @@ export class ClientGame {
       yaw += this.punch[1] + (this.punch[3] - this.punch[1]) * alpha;
     } else if (dying) {
       const k = Math.min(1, (this.time - this.deathAt) / 0.5);
-      y -= (y - s.self.move.pos.y - 9) * k;
+      y -= (y - this.floor(x, s.self.move.pos.y + 10, z) - 9) * k;
       if (spot && !spot.char.dead) { const dx = spot.view.x - x, dz = spot.view.z - z; yaw = (Math.atan2(-dx, -dz) * 180) / Math.PI; pitch = (Math.atan2(spot.view.y + 50 - y, Math.hypot(dx, dz)) * 180) / Math.PI; input.yaw = yaw; input.pitch = pitch; }
       this.freeAt.x = x; this.freeAt.y = y + 60; this.freeAt.z = z;
     } else if (eyes) {
@@ -846,38 +855,70 @@ export class ClientGame {
       let r = this.remotes.get(v.id);
       if (r && r.char.team !== team) { r.char.destroy(); r = undefined; }
       if (!r) {
-        r = { poseIn: 0, sawAt: 0, sunIn: 0, lookIn: this.remotes.size % 2, lag: 0, char: new Character(characters, weapons, team), step: 0, seenUntil: 0, view: v, spawnId: v.spawnId, pool: false };
+        r = { poseIn: 0, sawAt: 0, sunIn: 0, lookIn: this.remotes.size % 2, lag: 0, char: new Character(characters, weapons, team), step: 0, seenUntil: 0, view: v, spawnId: v.spawnId, pool: false, body: null };
         app.root.addChild(r.char.root);
         this.remotes.set(v.id, r);
       }
       r.view = v;
       const alive = (v.flags & PF.ALIVE) !== 0;
-      if (alive && (r.char.dead && r.spawnId !== v.spawnId)) { r.char.revive(); r.pool = false; }
-      if (!alive && !r.char.dead) r.char.die(v.yaw);
+      if (alive && (r.char.dead && r.spawnId !== v.spawnId)) { r.char.revive(); r.pool = false; r.body = null; }
+      if (!alive) this.drop(r);
+      const body = r.body, at = body ?? v;
+      if (body) this.stepBody(body, dt);
       if (r.spawnId !== v.spawnId) { r.spawnId = v.spawnId; r.pool = false; }
-      if (!alive && !r.pool) { r.pool = true; fx.pool({ x: v.x, y: this.floor(v.x, v.y + 20, v.z), z: v.z }); }
+      if (body?.rest && !r.pool && this.time - body.at > 0.5) { r.pool = true; fx.pool({ x: body.x, y: this.floor(body.x, body.y + 20, body.z), z: body.z }); }
+      const gone = !!body && this.time - body.at > BODY_TIME + BODY_SINK;
       r.char.setWeapon(v.weapon);
       r.char.setProtected((v.flags & PF.PROTECTED) !== 0);
       const ground = (v.flags & PF.GROUND) !== 0, duck = (v.flags & PF.DUCKED) !== 0;
       // Out of sight every fourth step is enough, to keep the muzzle and the sounds in place.
-      if (--r.lookIn < 0) { r.lookIn = 1; r.char.setSeen(this.inSight(v, r)); }
+      if (--r.lookIn < 0) { r.lookIn = 1; r.char.setSeen(!gone && this.inSight(at, r)); }
       r.lag += dt;
       // Far soldiers are a few dozen pixels high: there every second or third picture shows a new pose, all show the new place.
       const eye = this.d.camera.entity, e = eye.getPosition(), far = Math.hypot(v.x - e.x, v.z - e.z) * (eye.camera!.fov / 74) * (1 + this.detail * 0.6);
-      if (r.char.isSeen && --r.poseIn > 0) r.char.place(v);
+      if (r.char.isSeen && --r.poseIn > 0) r.char.place(at);
       else if (r.char.isSeen || r.lag > 0.06) {
         const F = eye.forward, behind = (v.x - e.x) * F.x + (v.z - e.z) * F.z < -60;
-        r.poseIn = (behind || far > 1700 ? 3 : far > 800 ? 2 : 1) + (this.detail > 1 ? 1 : 0); r.char.update(r.lag, { x: v.x, y: v.y, z: v.z, yaw: v.yaw, pitch: v.pitch, vx: v.vx, vz: v.vz, ducked: duck, onGround: ground, busy: (v.flags & PF.BUSY) !== 0, reloading: (v.flags & PF.RELOAD) !== 0 });
+        r.poseIn = (behind || far > 1700 ? 3 : far > 800 ? 2 : 1) + (this.detail > 1 ? 1 : 0); r.char.update(r.lag, { x: at.x, y: at.y, z: at.z, yaw: v.yaw, pitch: v.pitch, vx: v.vx, vz: v.vz, ducked: duck, onGround: ground, busy: (v.flags & PF.BUSY) !== 0, reloading: (v.flags & PF.RELOAD) !== 0 });
         r.lag = 0;
       }
       r.char.setEnemy(alive && !!side && team !== side);
-      r.char.root.enabled = v.id !== this.shown;
-      if (--r.sunIn < 0) { r.sunIn = 6; r.char.setSun(this.sunAt(v.x, v.y + 40, v.z)); }
-      if (alive || r.char.dead) { const y = this.floor(v.x, v.y + 20, v.z); if (this.tr.normal.y > 0.7) fx.blob(v.x, y, v.z, this.tr.normal); }
+      r.char.root.enabled = v.id !== this.shown && !gone;
+      if (--r.sunIn < 0) { r.sunIn = 6; r.char.setSun(this.sunAt(at.x, at.y + 40, at.z)); }
+      if (!body || this.time - body.at < BODY_TIME) { const y = this.floor(at.x, at.y + 20, at.z); if (this.tr.normal.y > 0.7) fx.blob(at.x, y, at.z, this.tr.normal); }
       const sp = Math.hypot(v.vx, v.vz);
       if (alive && ground && !duck && sp > RUN_SPEED && (r.step += sp * dt) > STEP_DIST) { r.step = 0; audio.play(`step:${this.surface(v)}`, v, 1.3); }
     }
     if (this.remotes.size > this.views.length) for (const [id, r] of this.remotes) if (!this.views.some((v) => v.id === id)) { r.char.destroy(); this.remotes.delete(id); }
+  }
+
+  /** Start the fall of someone who died, with part of the speed they had. */
+  private drop(r: Remote): void {
+    if (r.body) return;
+    const v = r.view;
+    r.body = { x: v.x, y: v.y, z: v.z, yaw: v.yaw, vx: v.vx * 0.5, vy: 0, vz: v.vz * 0.5, at: this.time, rest: false };
+    r.char.die(v.yaw);
+  }
+
+  /** Fall to the ground and slide to a stop; after a while sink away. */
+  private stepBody(b: Body, dt: number): void {
+    const age = this.time - b.at;
+    if (age > BODY_TIME) { b.y -= (dt / BODY_SINK) * 22; return; }
+    if (b.rest) return;
+    dt = Math.min(dt, 0.05);
+    b.vy -= 800 * dt;
+    // Sideways and down one after the other, so that a wall does not hold the body up.
+    this.world.trace(put(P0, b.x, b.y + 1, b.z), put(P1, b.x + b.vx * dt, b.y + 1, b.z + b.vz * dt), BODY_MIN, BODY_MAX, this.tr);
+    if (this.tr.startSolid || this.tr.fraction < 1) b.vx = b.vz = 0;
+    if (!this.tr.startSolid) { b.x = this.tr.endPos.x; b.z = this.tr.endPos.z; }
+    this.world.trace(put(P0, b.x, b.y + 1, b.z), put(P1, b.x, b.y + b.vy * dt, b.z), BODY_MIN, BODY_MAX, this.tr);
+    if (this.tr.startSolid) { b.y = this.floor(b.x, b.y + 20, b.z); b.rest = true; return; }
+    b.y = this.tr.endPos.y;
+    if (this.tr.fraction === 1) return;
+    b.vy = 0;
+    const k = Math.exp(-dt * 7);
+    b.vx *= k; b.vz *= k;
+    if (Math.hypot(b.vx, b.vz) < 8) b.rest = true;
   }
 
   /** Whether any part of a player could show on screen, with room for a few frames of movement by either side. */

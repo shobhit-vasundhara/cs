@@ -61,15 +61,33 @@ test('speed hacks gain nothing: extra commands are not simulated', () => {
   const { room, client, step, me } = link({ map: 'de_dust2', mode: 'tdm', difficulty: 'normal', bots: 0, open: false }, 0);
   for (let i = 0; i < 90; i++) step();
   const p = me(), fair = 120 + 14;
-  let ran = 0;
-  const seq0 = p.lastSeq;
+  const time0 = p.armory.time;
   for (let i = 0; i < 120; i++) {
     for (let k = 0; k < 4; k++) { const c = createCmd(); c.seq = p.lastSeq + 1; c.forward = 1; room.sim.enqueue(p, c); }
     room.tick();
   }
-  ran = p.cmd.seq - seq0;
+  const ran = Math.round((p.armory.time - time0) * 60);
   assert.ok(ran <= fair, `${ran} commands ran in 120 ticks`);
   assert.ok(client.id >= 0);
+});
+
+test('a stall on the line leaves no lasting delay', () => {
+  for (const stall of [10, 30, 90]) {
+    const { client, step, me } = link({ map: 'de_dust2', mode: 'tdm', difficulty: 'normal', bots: 0, open: false }, 1);
+    const walk = (i: number) => (c: ReturnType<typeof createCmd>) => { c.forward = i % 200 < 100 ? 1 : -1; c.yaw = i % 360; };
+    for (let i = 0; i < 200; i++) step(walk(i));
+    // Nothing arrives for a while, then everything does at once.
+    const p = me(), room = p.queue, held: ReturnType<typeof createCmd>[] = [], push = room.push.bind(room);
+    room.push = (...c) => held.push(...c);
+    for (let i = 0; i < stall; i++) step(walk(i));
+    room.push = push;
+    room.push(...held.slice(0, 24));
+    for (let i = 0; i < 60; i++) step(walk(i));
+    assert.ok(me().queue.length <= 1, `${me().queue.length} commands still wait after a stall of ${stall} ticks`);
+    const seen = client.corrections;
+    for (let i = 0; i < 300; i++) step(walk(i));
+    assert.equal(client.corrections, seen, 'prediction has to settle');
+  }
 });
 
 test('malformed and hostile messages are rejected', () => {

@@ -2,7 +2,7 @@
  * Textures made for this game, for the maps built after de_dust2: corrugated steel in several paints, asphalt, red
  * brick coloured from the CC0 white brick scan in textures/trim, and the surfaces of the neon, temple, moon and polar
  * maps. Writes 1024 x 1024 JPEGs.
- * Run on macOS (uses `sips` to read and write JPEG): node tools/assets/make_textures.mjs [works|neon|temple|moon|polar]
+ * Run on macOS (uses `sips` to read and write JPEG): node tools/assets/make_textures.mjs [works|neon|temple|moon|polar|office]
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -207,6 +207,35 @@ if (want('moon')) {
     const c = latch ? grey(0.2) : band ? [0.8, 0.35, 0.07] : rim ? grey(0.3, [0.95, 1, 1.08]) : grey(0.7);
     return { c: c.map((q) => q * (0.78 + 0.32 * wear) * (1 - groove * 0.25)), h: (rim ? 1 : 0.55) - groove * 0.25 + band * 0.18 + latch * 0.3, r: 0.45 + 0.2 * wear, ao: rim ? 1 : 0.88 + 0.12 * step(0.095, 0.15, e) };
   });
+}
+
+if (want('office')) {
+  // ---- wall paint: nearly even, with the skin a roller leaves
+  surface('paint', 1.1, (u, v) => { const skin = noise(u, v, 150, 150, 3, 3), g = 0.9 + 0.025 * noise(u, v, 5, 5, 8, 4) + (skin - 0.5) * 0.02; return { c: grey(g), h: skin, r: 0.62 + 0.1 * noise(u, v, 30, 30, 4, 3) }; });
+  // ---- polished ivory marble in large slabs, thin joints
+  surface('marble', 1.2, (u, v) => {
+    const b = blocks(u, v, 2, 2, 5, 0), joint = 1 - step(0.0012, 0.0032, b.d), ou = u + 0.04 * noise(u, v, 4, 4, 12, 4), ov = v + 0.04 * noise(u, v, 4, 4, 19, 4), cloud = noise(ou, ov, 5, 5, 31, 6);
+    const vein = (s, k) => (1 - step(0, k, Math.abs(noise(ou, ov, 4, 4, s, 6) - 0.5))) * step(0.35, 0.65, noise(u, v, 5, 5, s + 9, 3));
+    // The grain hides the coarse steps of compressed colours.
+    const g = 0.79 + 0.06 * (cloud - 0.5) + (b.id - 0.5) * 0.025 + (rand(Math.floor(u * N), Math.floor(v * N), 3) - 0.5) * 0.045, c = [g * 1.02, g * 0.985, g * 0.925], a = clamp(vein(41, 0.018) * 0.16 + vein(67, 0.05) * 0.1);
+    return { c: blend(blend(c, [0.66, 0.6, 0.52], a), [0.62, 0.57, 0.5], joint * 0.55), h: 1 - joint, r: mix(0.3, 0.24, cloud) + joint * 0.4, ao: 1 - joint * 0.3 };
+  });
+  // ---- carpet tiles: squares of dark lines, every other one turned
+  surface('carpet', 3, (u, v) => {
+    const i = Math.floor(u * 4), j = Math.floor(v * 4), turn = (i + j) % 2, a = turn ? u : v, b = turn ? v : u, id = rand(i, j, 7), line = (a * 4 * 13) % 1, row = Math.floor(a * 4 * 13), dash = noise(u, v, turn ? 260 : 60, turn ? 60 : 260, 5 + row % 3, 2);
+    const dark = step(0.5, 0.62, Math.abs(line - 0.5) * 2 + (dash - 0.5) * 0.35) * (row % 4 === 1 ? 0.35 : 1), yarn = noise(u, v, 330, 330, 9, 2), fx = (u * 4) % 1, fy = (v * 4) % 1, seam = 1 - step(0.004, 0.012, Math.min(fx, 1 - fx, fy, 1 - fy)), k = (0.86 + 0.22 * id) * (0.8 + 0.4 * yarn);
+    return { c: blend([0.55 * k, 0.485 * k, 0.43 * k], [0.24 * k, 0.21 * k, 0.2 * k], clamp(dark * 0.85 + seam * 0.4)), h: yarn * 0.6 + (1 - dark) * 0.5 - seam * 0.4, r: 0.96, ao: 1 - dark * 0.15 };
+  });
+  /** Veneer boards along v, `n` of them. */
+  const boards = (name, n, light, dark, gloss, k) => surface(name, k, (u, v) => {
+    const x = u * n, i = Math.floor(x), f = x - i, id = rand(i, 3, 11), gap = 1 - step(0.008, 0.022, Math.min(f, 1 - f)), w = v + id, warp = 0.05 * noise(u, w, 3, 2, 21 + i, 3), grain = noise(u + warp, w, 96, 3, 40 + i, 4), fine = noise(u, w, 380, 10, 9, 2), ring = 0.5 + 0.5 * Math.sin((noise(u + warp, w, 6, 2, 60 + i, 3) * 9 + f * 2) * 6.283);
+    const t = clamp(0.5 * grain + 0.28 * ring + 0.22 * fine + (id - 0.5) * 0.35);
+    return { c: blend(blend(light, dark, t), [0.1, 0.07, 0.05], gap * 0.85), h: 1 - gap + fine * 0.05, r: gloss + 0.12 * fine, ao: 1 - gap * 0.45 };
+  });
+  boards('slatwood', 5, [0.63, 0.47, 0.34], [0.5, 0.36, 0.25], 0.5, 4);
+  boards('teak', 6, [0.6, 0.35, 0.18], [0.28, 0.14, 0.07], 0.34, 4);
+  // ---- terrazzo: grey cement with small chips
+  surface('terrazzo', 1, (u, v) => { const n = 46, x = u * n, y = v * n; let near = 9, id = 0; for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) { const i = Math.floor(x) + a, j = Math.floor(y) + b, p = ((i % n) + n) % n, q = ((j % n) + n) % n, d = Math.hypot(x - i - rand(p, q, 1), y - j - rand(p, q, 2)) / (0.2 + 0.36 * rand(p, q, 3)); if (d < near) { near = d; id = rand(p, q, 4); } } const chip = 1 - step(0.75, 0.95, near), g = 0.69 + 0.07 * noise(u, v, 60, 60, 8, 3); return { c: blend(grey(g, [1, 0.985, 0.96]), id < 0.45 ? grey(0.5) : id < 0.8 ? [0.8, 0.78, 0.74] : [0.55, 0.46, 0.38], chip * 0.75), h: 1, r: 0.5 }; });
 }
 
 if (want('polar')) {

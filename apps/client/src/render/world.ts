@@ -5,16 +5,20 @@ import { buildDecor } from './decor.ts';
 import { createDevMaterials } from './dev-materials.ts';
 import { Lightmap } from './lightmap.ts';
 import { buildMapEntity } from './map-mesh.ts';
-import { loadPbrMaterials, MATERIAL_SPECS } from './pbr-materials.ts';
+import { freeTexture, loadPbrMaterials, MATERIAL_SPECS } from './pbr-materials.ts';
 import { setLite } from './lite.ts';
-import { loadProps } from './props.ts';
+import { freeProps, loadProps } from './props.ts';
 import { makeSun, setFog } from './scene-setup.ts';
 import { loadSky, makeSky, type Sky } from './sky.ts';
 import { paintSky, type SkyArt } from './sky-art.ts';
+import { MAPS } from './textures.ts';
 import { themeOf } from './themes.ts';
 
 /** Rows of each painted sky: stars need many, clouds do not. */
-const SKY_SIZE: Record<SkyArt, number> = { neon: 640, temple: 768, moon: 2048, polar: 1024 };
+const SKY_SIZE: Record<SkyArt, number> = { neon: 640, temple: 768, moon: 2048, polar: 1024, office: 256 };
+
+/** Maps held in memory. */
+const KEEP = 2;
 
 /** A map as it stands in the scene. */
 export interface World {
@@ -23,17 +27,24 @@ export interface World {
   root: pc.Entity;
   sun: pc.Entity;
   sky: Sky | null;
+  /** Everything on the graphics card that was made for this map, apart from its models. Pictures may be shared with other maps. */
+  materials: Set<pc.StandardMaterial>;
+  textures: Set<pc.Texture>;
   /** Whether the sun reaches a point. */
   sunAt(x: number, y: number, z: number): boolean;
 }
 
 /**
- * Loads maps when they are first needed and keeps them: switching back is instant. One is shown at a time. Pictures are
+ * Loads maps when they are first needed. The one on screen and the one before it are kept, so switching back is
+ * instant; older ones are freed, or an evening of map votes would fill the memory. One is shown at a time. Pictures are
  * shared between maps, materials are not, because each map's materials carry its own baked light.
  */
 export class Worlds {
   current: World | null = null;
   private readonly loaded = new Map<string, Promise<World>>();
+  /** Finished maps, the latest one shown last. */
+  private recent: World[] = [];
+  private loading = 0;
   private readonly skies = new Map<SkyArt | 'photo', Promise<Sky | null>>();
   private readonly app: pc.AppBase;
   private readonly assets: string;
@@ -58,13 +69,32 @@ export class Worlds {
   }
 
   private use(w: World): World {
+    this.recent = [...this.recent.filter((x) => x !== w), w];
     if (this.current && this.current !== w) this.current.root.enabled = this.current.sun.enabled = false;
     w.root.enabled = w.sun.enabled = true;
     setLite(w.root, this.lite);
     w.sun.light!.layers = this.layers;
     setFog(this.app, w.map);
     if (w.sky) { this.app.scene.envAtlas = w.sky.envAtlas; this.app.scene.skybox = w.sky.skybox; this.app.scene.skyboxMip = 0; }
-    return (this.current = w);
+    this.current = w;
+    // A map that is loading may be about to use the same pictures.
+    while (this.recent.length > KEEP && !this.loading) this.free(this.recent.shift()!);
+    return w;
+  }
+
+  private free(w: World): void {
+    const kept = this.recent;
+    this.loaded.delete(w.map.name);
+    w.root.destroy();
+    w.sun.destroy();
+    for (const m of w.materials) m.destroy();
+    for (const t of w.textures) if (!kept.some((k) => k.textures.has(t))) freeTexture(t);
+    freeProps(this.app, this.assets, w.map.props ?? [], kept.flatMap((k) => k.map.props ?? []));
+    if (w.sky && !kept.some((k) => k.sky === w.sky)) {
+      this.skies.delete(themeOf(w.map).skyArt ?? 'photo');
+      w.sky.skybox.destroy();
+      w.sky.envAtlas.destroy();
+    }
   }
 
   private sky(map: MapDef): Promise<Sky | null> {
@@ -76,6 +106,11 @@ export class Worlds {
   }
 
   private async load(map: MapDef, progress: (k: number) => void): Promise<World> {
+    this.loading++;
+    try { return await this.build(map, progress); } finally { this.loading--; }
+  }
+
+  private async build(map: MapDef, progress: (k: number) => void): Promise<World> {
     const { app, assets } = this, device = app.graphicsDevice;
     const sky = this.sky(map), light = new Lightmap(map.sunDir), physics = new CollisionWorld(map.brushes), used = new Set<string>();
     const scale = (k: string) => { used.add(k); return MATERIAL_SPECS[k]?.scale ?? 128; };
@@ -96,12 +131,15 @@ export class Worlds {
     root.enabled = sun.enabled = false;
     for (const make of meshes) root.addChild(make(materials));
     await light.load(device, `${assets}/light/${map.name}.lm`, physics, sun.light!);
+    const own = new Set(materials.values()), textures = new Set<pc.Texture>();
+    for (const r of root.findComponents('render') as pc.RenderComponent[]) for (const mi of r.meshInstances) own.add(mi.material as pc.StandardMaterial);
+    for (const m of own) for (const k of [...MAPS, 'lightMap'] as const) { const t = m[k] as pc.Texture | null; if (t) textures.add(t); }
     const sunAt = (x: number, y: number, z: number) => light.reaches(physics, x, y, z);
     progress(0.9);
     if (map.props?.length) root.addChild(await loadProps(app, assets, map.props, sunAt));
     app.root.addChild(root);
     app.root.addChild(sun);
     progress(1);
-    return { map, physics, root, sun, sky: await sky, sunAt };
+    return { map, physics, root, sun, sky: await sky, materials: own, textures, sunAt };
   }
 }

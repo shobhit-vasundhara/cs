@@ -41,6 +41,8 @@ Maps, chosen in Play Now, Create Server and Practice, or with `/map` during a ma
 - **de_temple** is a ruined city in the jungle. One winding lane decides B; mid, the arch and the apartments open on A.
 - **de_moonbase** is a station on the moon with three even lanes. Holding the wide middle opens a side door into each site.
 - **de_polar** is two snowed-in goods yards side by side under the northern lights, full of wagons, with doors between them for quick changes of site.
+- **de_office** is the floor of a real company, lit by lamps alone: the hall with the round desks is B, the lounge with the tree columns is A, and rows of desks fill mid. A cabin and a meeting room lead from mid to the long corridors.
+- **de_office2** is the same office as one straight line, its left and right sides alike: entry and lounge, four cabins, desk rows, and the desk shaped like a lying 8 at the end. The first cabin on the left is A, the first on the right is B.
 
 Your team is announced at spawn and carries green arrows. The score is at the top, and in detail on Tab. Enemies have a red outline, only where you can see them. While dead, or as a spectator (M, then 6), Mouse 1 and 2 switch player and Space switches between first person, third person and free camera. The free camera is not available online while your teammates are alive.
 
@@ -83,6 +85,6 @@ npm run bake        # light on the maps; run it after changing a map, its dressi
 
 To add a map, describe its grid, floors and cover like `packages/shared/src/map/de-moonbase.ts` does (`map/layout.ts` builds it), list it in `map/index.ts`, give it a poster in `apps/client/src/ui/poster.ts` and a 480 x 270 screenshot in `apps/client/public/assets/maps/<name>.jpg`, and run `npm run bake -- <name>`. Its look (fog, sun, wall dressing) comes from `apps/client/src/render/themes.ts`. The tests check spawns, routes and light of every listed map.
 
-Dev URL parameters: `?nomenu`, `?map=de_foundry|dev_range`, `?gfx=webgl2|webgpu`, `?view=x,y,z,yaw,pitch`.
+Dev URL parameters: `?nomenu`, `?map=de_foundry|dev_range`, `?gfx=webgl2|webgpu`.
 
 More: [design](docs/TECHNICAL_DESIGN.md), [limitations](docs/KNOWN_LIMITATIONS.md), [playtest list](docs/PLAYTEST.md).

@@ -2,7 +2,8 @@ import * as pc from 'playcanvas';
 import { WEAPONS, type WeaponId } from '@sandline/shared/weapons/defs.ts';
 import type { TeamId } from '@sandline/shared/game/rules.ts';
 import { setSunlit } from './lightmap.ts';
-import { solveArm } from './ik.ts';
+import { type ArmRest, solveArm } from './ik.ts';
+import { BODY_SLASH_L, BODY_SLASH_R, BODY_STAB, play } from './viewmodel-anim.ts';
 import { loadContainer, type WeaponLibrary, type WeaponModel } from './weapon-models.ts';
 
 const UNITS_PER_M = 39.37;
@@ -99,6 +100,8 @@ export class Character {
   private readonly rotR: pc.Quat;
   private readonly gripL: pc.Vec3;
   private readonly gripR: pc.Vec3;
+  private readonly restL: ArmRest;
+  private readonly restR: ArmRest;
   private gun: WeaponModel | null = null;
   private hipYaw = 0;
   private bodyYaw = 0;
@@ -106,9 +109,10 @@ export class Character {
   private flinch = 0;
   private flinchSide = 1;
   private lower = 0;
-  private meleeT = 1;
+  private meleeT = 9;
+  private readonly melee = [0, 0, 0, 0, 0, 0];
   private stab = false;
-  private side = 1;
+  private side = -1;
   private throwT = 1;
   private deadFor = -1;
   private protect = false;
@@ -149,6 +153,13 @@ export class Character {
     const visit = (e: pc.GraphNode) => { this.bones[e.name] = e as pc.Entity; for (const k of e.children) visit(k); };
     visit(this.model);
     for (const [n, q] of Object.entries(lib.hold.fingers)) if (this.bones[n]) this.fingers.push([this.bones[n], new pc.Quat(q[0], q[1], q[2], q[3])]);
+    // Read before any clip has moved the bones.
+    const rest = (s: 'Left' | 'Right'): ArmRest => ({
+      elbow: this.bones[`${s}ForeArm`].getLocalRotation().clone(), wrist: this.bones[`${s}Hand`].getLocalRotation().clone(),
+      fingers: this.bones[`${s}HandMiddle1`].getLocalPosition().clone().normalize(),
+    });
+    this.restL = rest('Left');
+    this.restR = rest('Right');
     this.curl();
     const grip = (s: 'Left' | 'Right') => {
       const c = new pc.Vec3(), pts = ['HandMiddle2', 'HandMiddle3', 'HandRing2', 'HandThumb3'].map((k) => this.bones[s + k].getPosition());
@@ -158,7 +169,8 @@ export class Character {
     this.gripL = grip('Left');
     this.gripR = grip('Right');
     const h = lib.hold;
-    this.rotL = new pc.Quat(h.handL[0], h.handL[1], h.handL[2], h.handL[3]);
+    // Turned around the barrel to where the wrist can follow: as fitted it had to bend by 80 degrees.
+    this.rotL = new pc.Quat().setFromEulerAngles(0, 30, 0).mul(new pc.Quat().setFromEulerAngles(0, 0, 30)).mul(new pc.Quat(h.handL[0], h.handL[1], h.handL[2], h.handL[3]));
     this.rotR = new pc.Quat(h.handR[0], h.handR[1], h.handR[2], h.handR[3]);
   }
 
@@ -179,7 +191,7 @@ export class Character {
   }
 
   onFire(): void { this.kick = 1; }
-  onMelee(stab: boolean): void { this.meleeT = 0; this.stab = stab; this.side = -this.side; }
+  onMelee(stab: boolean): void { this.side = this.meleeT > 0.9 ? 1 : -this.side; this.meleeT = 0; this.stab = stab; }
   onHit(): void { this.flinch = 1; this.flinchSide = Math.random() < 0.5 ? -1 : 1; }
   onThrow(): void { this.throwT = 0; }
   get dead(): boolean { return this.deadFor >= 0; }
@@ -188,7 +200,8 @@ export class Character {
     if (this.deadFor >= 0) return;
     this.deadFor = 0;
     this.bodyYaw = yaw;
-    this.clips.Death.time = 0;
+    // The clip opens with a stagger on the spot, which reads as somebody still standing.
+    this.clips.Death.time = DEATH_SKIP;
     if (this.gun) this.gun.root.enabled = false;
   }
 
@@ -265,7 +278,7 @@ export class Character {
       // The evaluator blends clips in order, so convert to running weights.
       clip.blendWeight = w > 0 ? w / sum : 0;
       const s = STRIDE[c];
-      clip.speed = s ? Math.max(0.5, Math.min(1.7, speed / s)) * (reverse ? -1 : 1) : c === 'Death' ? 1.35 : 1;
+      clip.speed = s ? Math.max(0.5, Math.min(1.7, speed / s)) * (reverse ? -1 : 1) : c === 'Death' ? 1.9 : 1;
     }
     this.eval.update(dt);
     if (dead) return;
@@ -276,18 +289,21 @@ export class Character {
     const long = !!this.gun && WEAPONS[this.gun.id].slot === 0;
     const blade = long ? -32 : -8;
     this.flinch *= Math.exp(-dt * 9);
+    this.meleeT += dt;
+    play(slotOf(this.gun) !== 2 ? null : this.stab ? BODY_STAB : this.side > 0 ? BODY_SLASH_L : BODY_SLASH_R, this.meleeT, STILL, this.melee);
+    const twist = -this.melee[0] * 2.2;
     const yr = (p.yaw * Math.PI) / 180;
     right.set(Math.cos(yr), 0, -Math.sin(yr));
     const lean = this.weight.Run * 6 + this.weight.Sprint * 10;
     for (const s of SPINE) {
-      turn(B[s], UP, (blade - this.hipYaw) / 3);
+      turn(B[s], UP, (blade - this.hipYaw + twist) / 3);
       turn(B[s], right, p.pitch * 0.2 + lean / 3 + this.flinch * 4);
       turn(B[s], UP, this.flinch * 5 * this.flinchSide);
     }
     aim.setFromEulerAngles(p.pitch, p.yaw, 0);
     // Head looks where the player looks, tucked to the stock.
-    turn(B.Neck, UP, -blade * 0.5);
-    turn(B.Head, UP, -blade * 0.5);
+    turn(B.Neck, UP, -(blade + twist) * 0.5);
+    turn(B.Head, UP, -(blade + twist) * 0.5);
     turn(B.Head, right, p.pitch * 0.35 - lean);
     this.hands(dt, p, long);
   }
@@ -308,35 +324,40 @@ export class Character {
     if (long) off.set(2.4, -4, -11.8);
     else if (slot === 1) off.set(0.8, -3.2, -19.5);
     else if (slot === 4) off.set(3, -15, -13);
+    else if (slot === 2) off.set(8, -13, -11.5);
     else off.set(6.5, -9.5, -13.5);
     off.z += this.kick * (slot === 1 ? 1 : 1.8);
     off.y -= this.lower * 5;
     if (slot === 3 && this.throwT < 1) { const s = Math.sin(this.throwT * Math.PI); off.y += s * 13; off.z -= s * 5; }
-    let slash = 0, thrust = 0;
-    this.meleeT = Math.min(1, this.meleeT + dt / (this.stab ? 0.6 : 0.4));
-    if (slot === 2 && this.meleeT < 1) {
-      const t = this.meleeT;
-      if (this.stab) { thrust = t < 0.2 ? -0.4 * (t / 0.2) : Math.sin(((t - 0.2) / 0.8) * Math.PI); off.z -= thrust * 5; off.x -= Math.max(0, thrust) * 2; off.y += 3 * Math.abs(thrust); }
-      else { slash = Math.sin(Math.min(1, t * 1.5) * Math.PI); off.x -= slash * 13; off.z -= slash * 6; off.y += slash * (this.side > 0 ? 5 : 1); }
-    }
-    rot.setFromEulerAngles(p.pitch + this.kick * 3 - this.lower * 38 - (p.reloading ? 14 : 0), p.yaw + (p.reloading ? 14 : 0) + slash * 50, (p.reloading ? 24 : 0) + slash * 35 * this.side);
+    const m = this.melee;
+    off.x += m[0]; off.y += m[1]; off.z += m[2];
+    rot.setFromEulerAngles(p.pitch + this.kick * 3 - this.lower * 38 - (p.reloading ? 14 : 0) + m[3], p.yaw + (p.reloading ? 14 : 0) + m[4], (p.reloading ? 24 : 0) + m[5]);
     aim.transformVector(off, pos).add(sh);
     g.root.setPosition(pos);
     g.root.setRotation(rot);
 
     const place = (at: pc.Vec3, hand: pc.Quat, grip: pc.Vec3) => { qh.mul2(rot, hand); qh.transformVector(grip, v); return at.sub(v); };
     pole.set(right.x * 0.75, -0.9, right.z * 0.75);
-    solveArm(B.RightArm, B.RightForeArm, B.RightHand, place(tgt.copy(pos), this.rotR, this.gripR), pole, qh);
-    // One-handed weapons follow the hand when the arm cannot reach that far.
-    if (!g.meta.hold) { g.root.setPosition(pos.add(B.RightHand.getPosition()).sub(tgt)); return; }
+    solveArm(B.RightArm, B.RightForeArm, B.RightHand, place(tgt.copy(pos), this.rotR, this.gripR), pole, qh, this.restR, g.meta.hold ? 180 : MAX_BEND);
+    // One-handed weapons follow the hand when the arm cannot reach that far, or the wrist cannot bend that far.
+    if (!g.meta.hold) {
+      const hand = B.RightHand.getRotation();
+      g.root.setPosition(hand.transformVector(this.gripR, v).add(B.RightHand.getPosition()));
+      g.root.setRotation(rot.copy(this.rotR).invert().mul2(hand, rot));
+      return;
+    }
     if (p.reloading && g.meta.mag) { off.set(...g.meta.mag); off.y -= 2 + 2.5 * Math.sin(performance.now() * 0.009); }
     else off.set(...g.meta.hold);
     g.root.getWorldTransform().transformPoint(off, tgt);
     pole.set(-right.x * 0.6, -0.9, -right.z * 0.6);
-    solveArm(B.LeftArm, B.LeftForeArm, B.LeftHand, place(tgt, this.rotL, this.gripL), pole, qh);
+    solveArm(B.LeftArm, B.LeftForeArm, B.LeftHand, place(tgt, this.rotL, this.gripL), pole, qh, this.restL);
   }
 }
 
+const DEATH_SKIP = 0.35;
+/** How far a wrist bends, degrees. */
+const MAX_BEND = 45;
+const STILL = [0, 0, 0, 0, 0, 0], slotOf = (g: WeaponModel | null): number => (g ? WEAPONS[g.id].slot : -1);
 const UP = new pc.Vec3(0, 1, 0), SPINE = ['Spine', 'Spine1', 'Spine2'] as const;
 const right = new pc.Vec3(), off = new pc.Vec3(), pos = new pc.Vec3(), tgt = new pc.Vec3(), pole = new pc.Vec3(), v = new pc.Vec3();
 const aim = new pc.Quat(), rot = new pc.Quat(), qh = new pc.Quat(), qt = new pc.Quat(), qr = new pc.Quat();

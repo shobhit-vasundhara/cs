@@ -137,6 +137,12 @@ export function rampBrush(x0: number, y0: number, z0: number, x1: number, y1: nu
   return convexBrush([...bottom, ...top], [[0, 1, 2, 3], back, slope, sideA, sideB], material);
 }
 
+/** Upright block over a convex outline of [x, z] points. */
+export function prismBrush(outline: [number, number][], y0: number, y1: number, material: string): Brush {
+  const n = outline.length, id = outline.map((_, i) => i);
+  return convexBrush([y0, y1].flatMap((y) => outline.map(([x, z]) => vec3(x, y, z))), [id, id.map((i) => i + n), ...id.map((i) => [i, (i + 1) % n, ((i + 1) % n) + n, i + n])], material);
+}
+
 /** Upright round column with flat sides; `r1` is the radius at the top. */
 export function cylinderBrush(x: number, z: number, r: number, y0: number, y1: number, material: string, sides = 16, r1 = r): Brush {
   const ring = (y: number, q: number) => Array.from({ length: sides }, (_, i) => { const a = ((i + 0.5) / sides) * Math.PI * 2; return vec3(x + Math.cos(a) * q, y, z + Math.sin(a) * q); });

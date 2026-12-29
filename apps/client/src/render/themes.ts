@@ -22,7 +22,9 @@ export interface Theme {
   /** Strength of the light from the sky, 1 = as on de_dust2. */
   sky: number;
   /** Dressing on the walls: see decor.ts and its neighbours. */
-  dress: 'town' | 'works' | 'neon' | 'temple' | 'moon' | 'polar';
+  dress: 'town' | 'works' | 'neon' | 'temple' | 'moon' | 'polar' | 'office';
+  /** Under a roof everywhere: light comes from lamps alone, and the furniture blocks it. */
+  indoor?: boolean;
   /** A painted sky (sky-art.ts) with its soft light. Without it: the photographed one. */
   skyArt?: SkyArt;
   ambient?: Ambient;
@@ -32,7 +34,7 @@ export interface Theme {
   /** Strength of the light that signs and flames throw on the map. */
   glow?: number;
   /** Site letters: sprayed on, or shining. */
-  letters?: 'paint' | 'light';
+  letters?: 'paint' | 'light' | 'clean';
   /** Sand blown against the walls. */
   drifts?: boolean;
   /** Added everywhere, so that nobody can hide in a black corner. */
@@ -100,6 +102,16 @@ const POLAR: Theme = {
   dress: 'polar', beyond: 'north', weather: 'snow', floorLight: [0.1, 0.12, 0.155],
 };
 
-const THEMES: Record<NonNullable<MapDef['theme']>, Theme> = { desert: DESERT, industrial: INDUSTRIAL, neon: NEON, temple: TEMPLE, moon: MOON, polar: POLAR };
+/** An office in the evening: white and tan surfaces under many small lamps. */
+const OFFICE: Theme = {
+  haze: new pc.Color(0.8, 0.74, 0.66), fogStart: 3500, fogEnd: 26000,
+  sunColor: [1, 0.95, 0.88], sunPower: 0.4,
+  walls: new Set(['wallwhite', 'walltan']), trim: 'terrazzo', plinth: 6,
+  albedo: { marble: [0.6, 0.56, 0.49], carpet: [0.17, 0.13, 0.11], walltan: [0.38, 0.27, 0.18], ceiltan: [0.44, 0.33, 0.23] }, wallAlbedo: [0.72, 0.69, 0.62],
+  sky: 1, skyArt: 'office', ambient: { gain: 1, fill: [0, 0, 0], ground: [0.42, 0.385, 0.34], mute: 0.2 },
+  dress: 'office', indoor: true, letters: 'clean', floorLight: [0.14, 0.136, 0.127],
+};
+
+const THEMES: Record<NonNullable<MapDef['theme']>, Theme> = { desert: DESERT, industrial: INDUSTRIAL, neon: NEON, temple: TEMPLE, moon: MOON, polar: POLAR, office: OFFICE };
 
 export function themeOf(map: MapDef): Theme { return THEMES[map.theme ?? 'desert']; }

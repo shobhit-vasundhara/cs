@@ -80,6 +80,15 @@ export const MATERIAL_SPECS: Record<string, MatSpec> = {
   podframe: { from: 'concrete', scale: 96, bumpiness: 0.5, tint: [2.2, 0.75, 0.14] },
   tank: { from: 'panel', scale: 192, bumpiness: 0.9, tint: [0.5, 0.78, 1.1] },
   tankframe: { from: 'concrete', scale: 96, bumpiness: 0.5, tint: [0.2, 0.62, 1.1] },
+  // Office
+  marble: { scale: 384, bumpiness: 0.6 },
+  carpet: { scale: 192, bumpiness: 1.0 },
+  wallwhite: { from: 'paint', scale: 256, bumpiness: 0.5, tint: [1.02, 1.0, 0.95] },
+  walltan: { from: 'paint', scale: 256, bumpiness: 0.5, tint: [0.72, 0.6, 0.48] },
+  ceiltan: { from: 'paint', scale: 256, bumpiness: 0.4, tint: [0.78, 0.67, 0.55] },
+  slatwood: { scale: 160, bumpiness: 0.8 },
+  teak: { scale: 72, bumpiness: 0.8 },
+  terrazzo: { scale: 72, bumpiness: 0.4 },
   // Polar
   snow: { scale: 320, bumpiness: 1.0 },
   iceroad: { scale: 320, bumpiness: 1.0 },
@@ -89,6 +98,9 @@ export const MATERIAL_SPECS: Record<string, MatSpec> = {
 };
 
 const files = new Map<string, Promise<pc.Texture>>();
+
+/** Free a picture of the sets. It is loaded again when a map needs it. */
+export function freeTexture(t: pc.Texture): void { files.delete(t.name); t.destroy(); }
 
 /** Load the materials named in `keys`. Several share a texture set: each file is loaded once, also across maps. */
 export async function loadPbrMaterials(

@@ -55,7 +55,7 @@ export async function loadTexture(device: pc.GraphicsDevice, url: string, kind: 
   return tex;
 }
 
-const MAPS = ['diffuseMap', 'normalMap', 'glossMap', 'metalnessMap', 'aoMap', 'emissiveMap', 'opacityMap', 'specularMap', 'specularityFactorMap', 'clearCoatMap', 'clearCoatGlossMap', 'clearCoatNormalMap', 'sheenMap', 'sheenGlossMap', 'refractionMap', 'thicknessMap'] as const;
+export const MAPS = ['diffuseMap', 'normalMap', 'glossMap', 'metalnessMap', 'aoMap', 'emissiveMap', 'opacityMap', 'specularMap', 'specularityFactorMap', 'clearCoatMap', 'clearCoatGlossMap', 'clearCoatNormalMap', 'sheenMap', 'sheenGlossMap', 'refractionMap', 'thicknessMap'] as const;
 
 /** Swap the pictures of a loaded glTF model for compressed ones, before the graphics card has seen the originals. */
 export async function compressModel(device: pc.GraphicsDevice, res: pc.ContainerResource): Promise<void> {
