@@ -1,0 +1,147 @@
+import * as pc from 'playcanvas';
+
+/** Lowest share of the resolution per side, and how much decoration there is: 0 all, 2 least. */
+const MIN_SCALE = 0.5, MAX_DETAIL = 2;
+const WINDOW = 500, SETTLE = 200;
+
+/**
+ * Holds the frame rate of the screen. It counts frames that come too late and, when there are several, takes something
+ * away: pixels when the graphics card is the slow part, decoration when it is the processor. What does not help is put
+ * back. Later, in a quiet moment, it carefully tries to give things back.
+ */
+export class Governor {
+  scale = 1;
+  detail = 0;
+  /** Best that the start-up measurement allows. */
+  private top = 1;
+  /** Time between two pictures of the screen, ms. */
+  private period = 1000 / 60;
+  private readonly apply: () => void;
+  private last = -1;
+  private from = -1;
+  private readonly times: number[] = [];
+  private busy = 0;
+  private wait = 0;
+  /** The change on trial: how it was before, and how slow. */
+  private trial: { scale: number; detail: number; ms: number } | null = null;
+  private readonly blocked = { scale: 0, detail: 0 };
+  private goodSince = -1;
+  private raised: { scale: number; detail: number; at: number } | null = null;
+  private patience = 20000;
+
+  constructor(apply: () => void) { this.apply = apply; }
+
+  /** Start over from what the measurement at start-up found. */
+  reset(scale = 1, detail = 0, period = 1000 / 60): void {
+    this.scale = this.top = scale; this.detail = detail;
+    this.period = period; this.patience = 20000;
+    this.trial = this.raised = null;
+    this.blocked.scale = this.blocked.detail = 0;
+    this.pause();
+    this.apply();
+  }
+
+  /** Forget the running measurement, after a menu, a hidden tab or a loading screen. */
+  private pause(): void { this.last = this.from = this.goodSince = -1; this.times.length = 0; this.busy = 0; }
+
+  /** `cpu`: script time of the last frame in ms. `calm`: nothing is lost if a frame takes longer now. */
+  frame(now: number, cpu: number, calm = true): void {
+    if (this.last < 0 || now - this.last > 250) { this.pause(); this.last = this.from = now; this.wait = now + SETTLE; return; }
+    const ms = now - this.last;
+    this.last = now;
+    // Changing the resolution costs a moment itself: do not count that.
+    if (now < this.wait) { this.from = now; return; }
+    this.times.push(ms);
+    this.busy += cpu;
+    if (now - this.from < WINDOW || this.times.length < 12) return;
+    const t = this.times.sort((a, b) => a - b), n = t.length, mean = (now - this.from) / n, script = this.busy / n, mid = t[n >> 1];
+    this.period = Math.min(this.period, mid);
+    // One late frame can happen to anyone; two or more in half a second are a pattern.
+    const late = t.filter((v) => v > this.period * 1.4).length, bad = late >= 2 && late / n > 0.06 || mean > this.period * 1.12;
+    this.from = now;
+    this.times.length = 0;
+    this.busy = 0;
+
+    if (this.trial) {
+      const was = this.trial, lever = was.detail === this.detail ? 'scale' : 'detail';
+      this.trial = null;
+      if (bad && mean > was.ms * 0.95) {
+        this.scale = was.scale; this.detail = was.detail;
+        this.blocked[lever] = now + 60000;
+        // Even with half the pixels every frame takes as long as before: that is the pace of this screen.
+        if (lever === 'scale' && t[n - 1] < mid * 1.15 && script < mid * 0.5) this.period = mid;
+        this.set(now);
+        return;
+      }
+    }
+    if (bad) { this.goodSince = -1; this.lower(now, mean, script); } else this.maybeRaise(now, calm);
+  }
+
+  private lower(now: number, mean: number, script: number): void {
+    if (this.raised && now - this.raised.at < 10000) {
+      // The last thing given back was too much: undo that, and wait longer next time.
+      this.scale = this.raised.scale; this.detail = this.raised.detail;
+      this.raised = null;
+      this.patience = Math.min(300000, this.patience * 2);
+      this.set(now);
+      return;
+    }
+    const before = { scale: this.scale, detail: this.detail, ms: mean }, scripts = script > this.period * 0.55;
+    if (scripts && this.detail < MAX_DETAIL && now > this.blocked.detail) this.detail++;
+    else if (!(script > mean * 0.6) && this.scale > MIN_SCALE && now > this.blocked.scale) {
+      // The further behind, the bigger the step, so that the first one already tells.
+      const k = Math.sqrt(Math.max(0.5, Math.min(0.86, this.period / mean)));
+      this.scale = Math.max(MIN_SCALE, Math.round(this.scale * k * 50) / 50);
+    } else return;
+    this.trial = before;
+    this.set(now);
+  }
+
+  private maybeRaise(now: number, calm: boolean): void {
+    if (this.goodSince < 0) this.goodSince = now;
+    if (!calm || now - this.goodSince < this.patience || (this.scale >= this.top && !this.detail)) return;
+    this.raised = { scale: this.scale, detail: this.detail, at: now };
+    if (this.scale < this.top) this.scale = Math.min(this.top, this.scale + 0.1); else this.detail--;
+    this.goodSince = -1;
+    this.set(now);
+  }
+
+  private set(now: number): void { this.wait = now + SETTLE; this.apply(); }
+}
+
+/** The pace of the screen in ms: how often the browser asks for a picture while none is drawn. */
+export async function measureScreen(app: pc.AppBase): Promise<number> {
+  const draws = app.autoRender, t: number[] = [];
+  app.autoRender = false;
+  try {
+    let at = 0;
+    // A hidden tab gets no calls at all: give up after a moment.
+    await Promise.race([new Promise((r) => setTimeout(r, 700)), (async () => {
+      for (let i = 0; i < 24; i++) { const now = await new Promise<number>((r) => requestAnimationFrame(r)); if (at) t.push(now - at); at = now; }
+    })()]);
+  } finally { app.autoRender = draws; }
+  if (t.length < 8) return 1000 / 60;
+  return Math.max(1000 / 500, Math.min(1000 / 24, t.sort((a, b) => a - b)[t.length >> 1]));
+}
+
+/** Milliseconds the machine needs for one picture of what the camera sees now, drawn as fast as it can. */
+export async function measureFrame(app: pc.AppBase): Promise<number> {
+  const device = app.graphicsDevice, gpu = (device as unknown as { wgpu?: { queue: { onSubmittedWorkDone(): Promise<void> } } }).wgpu, gl = (device as unknown as { gl?: WebGL2RenderingContext }).gl;
+  const finish = async () => {
+    if (gpu) await gpu.queue.onSubmittedWorkDone();
+    // Reading a pixel back makes the browser wait until everything is drawn.
+    else gl?.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+  };
+  app.render();
+  await finish();
+  let best = Infinity;
+  const from = performance.now();
+  // The fastest of a few rounds: anything else the computer does only ever adds time.
+  for (let round = 0; round < 5 && (round < 2 || performance.now() - from < 250); round++) {
+    const at = performance.now();
+    for (let i = 0; i < 4; i++) app.render();
+    await finish();
+    best = Math.min(best, (performance.now() - at) / 4);
+  }
+  return best;
+}

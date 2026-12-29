@@ -1,0 +1,25 @@
+{
+  "name": "sandline",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/shared",
+    "apps/client",
+    "apps/server"
+  ],
+  "scripts": {
+    "dev": "node tools/dev.mjs",
+    "dev:client": "npm run dev -w apps/client",
+    "dev:server": "npm run dev -w apps/server",
+    "start": "node apps/server/src/main.ts",
+    "host": "npm run build && npm start",
+    "build": "npm run build -w apps/client",
+    "bake": "npm run bake -w apps/client",
+    "typecheck": "tsc -p packages/shared && tsc -p apps/server && tsc -p apps/client",
+    "test": "node --test \"packages/shared/test/**/*.test.ts\" \"apps/server/test/**/*.test.ts\" \"apps/client/test/**/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "^5.9.3"
+  }
+}
