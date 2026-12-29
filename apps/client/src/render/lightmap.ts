@@ -132,6 +132,9 @@ export class Lightmap {
     }
   }
 
+  /** Forget how the light was laid out, once it is in the meshes. On a large map that is some hundred megabytes. */
+  release(): void { this.charts.length = this.occluders.length = this.lamps.length = 0; this.mats.clear(); }
+
   private async fetchBake(url: string): Promise<Uint8Array | null> {
     try {
       const res = await fetch(url);

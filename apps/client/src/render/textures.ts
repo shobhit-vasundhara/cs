@@ -33,12 +33,15 @@ async function compress(device: pc.GraphicsDevice, src: Blob | ImageBitmap, kind
   const all = pool(), id = nextId++;
   const d = await new Promise<Done | null>((ok) => { waiting.set(id, ok); all[id % all.length].postMessage({ id, src, kind, flip } satisfies Job); });
   if (!d || d.error) { if (d) console.warn('[textures]', name, d.error); return null; }
-  return new pc.Texture(device, {
+  const tex = new pc.Texture(device, {
     name, width: d.width, height: d.height, mipmaps: true, levels: d.levels,
     format: kind === 'color' ? (d.alpha ? pc.PIXELFORMAT_DXT5_SRGBA : pc.PIXELFORMAT_DXT1_SRGB) : d.alpha ? pc.PIXELFORMAT_DXT5 : pc.PIXELFORMAT_DXT1,
     type: kind === 'normal' ? pc.TEXTURETYPE_SWIZZLEGGGR : pc.TEXTURETYPE_DEFAULT,
     addressU: wrap.u, addressV: wrap.v, ...SAMPLING,
   });
+  // The graphics card has its own copy. After a reset of the card the page starts over: see main.ts.
+  tex.setReleaseSourceAfterUpload();
+  return tex;
 }
 
 export async function loadTexture(device: pc.GraphicsDevice, url: string, kind: TexKind, flip = true): Promise<pc.Texture> {
@@ -52,6 +55,7 @@ export async function loadTexture(device: pc.GraphicsDevice, url: string, kind: 
     addressU: pc.ADDRESS_REPEAT, addressV: pc.ADDRESS_REPEAT, ...SAMPLING,
   });
   tex.setSource(bmp);
+  tex.setReleaseSourceAfterUpload();
   return tex;
 }
 
@@ -80,4 +84,24 @@ export async function compressModel(device: pc.GraphicsDevice, res: pc.Container
     t.destroy();
   }));
   for (const m of mats) m.update();
+  for (const a of (res as unknown as { textures: pc.Asset[] }).textures) {
+    (a.resource as pc.Texture).setReleaseSourceAfterUpload();
+    // The picture as it was in the file, which the loader keeps.
+    const file = a.file as { contents?: ArrayBuffer | null } | null;
+    if (file) file.contents = null;
+  }
+}
+
+/** Give back the memory of what the graphics card holds by now. For things that never change and that no code reads again. */
+export function dropCopies(root: pc.Entity, textures: Iterable<pc.Texture>): void {
+  for (const t of textures) {
+    const { _needsUpload, _levels } = t as unknown as { _needsUpload: boolean; _levels: unknown[] | null }, src = _levels?.[0];
+    if (!_needsUpload && src instanceof HTMLCanvasElement) src.width = src.height = 0;
+    t.setReleaseSourceAfterUpload();
+  }
+  for (const r of root.findComponents('render') as pc.RenderComponent[]) for (const { mesh } of r.meshInstances) {
+    if (!mesh) continue;
+    // The engine still asks for the size when it frees a buffer.
+    for (const b of [mesh.vertexBuffer, mesh.indexBuffer[0]]) if (b) (b as unknown as { storage: { byteLength: number } }).storage = { byteLength: b.numBytes };
+  }
 }

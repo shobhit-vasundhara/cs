@@ -11,8 +11,8 @@ import type { LobbyClientMsg, LobbyServerMsg } from '@sandline/shared/net/lobby.
 
 type Of<T extends LobbyServerMsg['t']> = Extract<LobbyServerMsg, { t: T }>;
 
-async function withServer(f: (base: string) => Promise<void>): Promise<void> {
-  const http = createServer(), game = new GameServer(http);
+async function withServer(f: (base: string) => Promise<void>, onPerf?: (line: string) => void): Promise<void> {
+  const http = createServer(), game = new GameServer(http, null, onPerf);
   http.listen(0);
   await once(http, 'listening');
   try { await f(`ws://localhost:${(http.address() as AddressInfo).port}`); } finally { game.close(); http.closeAllConnections(); http.close(); }
@@ -166,3 +166,16 @@ test('lobby: a match keeps the map it was opened with, and Play now stays on the
   await ann.wait(() => ann.last('matches')?.list.some((m) => m.map === 'de_foundry' && m.humans === 2));
   for (const g of open) g.close();
 }));
+
+test('lobby: how the game runs for a player goes to the host log only, and not too often', async () => {
+  const lines: string[] = [];
+  await withServer(async (base) => {
+    const ann = await person(base, 'Ann'), bo = await person(base, 'Bo');
+    for (let i = 0; i < 6; i++) ann.send({ t: 'perf', text: `60 fps\n${i}` });
+    ann.send({ t: 'perf', text: { a: 1 } as unknown as string });
+    ann.send({ t: 'chat', text: 'done' });
+    await bo.wait(() => bo.last('chat'));
+    assert.deepEqual(lines, [0, 1, 2].map((i) => `Ann (Test · Node): 60 fps${i}`));
+    assert.ok(!bo.msgs.some((m) => JSON.stringify(m).includes('fps')));
+  }, (l) => lines.push(l));
+});

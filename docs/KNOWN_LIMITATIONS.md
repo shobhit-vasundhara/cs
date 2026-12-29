@@ -31,7 +31,8 @@ Updated 2026-12-28, after the new map, buy screen and spectating.
 - WebGPU is used where the browser has it, WebGL 2 otherwise. A browser with neither cannot run the game. Only Chrome on macOS has been tested.
 - Raw mouse input is Chromium only and needs HTTPS or localhost. Other browsers use the system's mouse acceleration.
 - After Esc, Chrome refuses to lock the pointer again for about one second.
-- Not tested in Firefox, Safari, or on weak GPUs. Textures are not GPU-compressed, so video memory use is high for the scene.
+- Not tested in Firefox, Safari, on Windows or on a real weak GPU. A weak one was only imitated on a Mac, with 16 times the pixels and with slow scripts.
+- When the graphics card is reset (sleep, driver update), the page reloads: the game keeps no copy of textures and models in memory.
 - The first visit downloads about 74 MB (models and 1K textures).
 
 ## Measured

@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +10,23 @@ const TYPES: Record<string, string> = {
   '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.bin': 'application/octet-stream', '.hdr': 'application/octet-stream',
   '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.md': 'text/plain; charset=utf-8',
 };
+
+const SOURCES = ['../../client/src', '../../client/public', '../../client/index.html', '../../../packages/shared/src'].map((p) => fileURLToPath(new URL(p, import.meta.url)));
+
+/** Whether the built client is there, and newer than everything it is made from. */
+export async function buildState(): Promise<'none' | 'old' | 'fresh'> {
+  const at = (await stat(join(ROOT, 'index.html')).catch(() => null))?.mtimeMs;
+  if (!at) return 'none';
+  const newer = async (path: string): Promise<boolean> => {
+    const s = await stat(path).catch(() => null);
+    if (!s) return false;
+    if (!s.isDirectory()) return s.mtimeMs > at;
+    for (const name of await readdir(path)) if (!name.startsWith('.') && await newer(join(path, name))) return true;
+    return false;
+  };
+  for (const p of SOURCES) if (await newer(p)) return 'old';
+  return 'fresh';
+}
 
 /** Serve the built client. Paths that escape the build folder are refused. */
 export async function serveStatic(urlPath: string, req: IncomingMessage, res: ServerResponse): Promise<void> {

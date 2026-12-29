@@ -1,7 +1,7 @@
 import { appendFile } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
-import { serveStatic } from './static.ts';
+import { buildState, serveStatic } from './static.ts';
 import { lanAddresses } from './address.ts';
 import { GameServer } from './game-server.ts';
 
@@ -10,11 +10,16 @@ const port = Number(process.env.PORT ?? 5290);
 const http = createServer();
 /** One line of JSON for each finished tournament match. */
 const results = process.env.RESULTS ?? fileURLToPath(new URL('../../../results.jsonl', import.meta.url));
+/** How the game runs on each player's computer, to find out why it is slow for someone. */
+const perfLog = fileURLToPath(new URL('../../../perf.log', import.meta.url));
 const game = new GameServer(http, (r) => {
   const line = JSON.stringify({ at: new Date().toISOString(), ...r });
   // Printed too, so the result survives a disk that cannot be written.
   console.log(`[result] ${line}`);
   appendFile(results, line + '\n', (e) => { if (e) console.error('[result] could not be saved', e); });
+}, (line) => {
+  console.log(`[perf] ${line}`);
+  appendFile(perfLog, `${new Date().toISOString()} ${line}\n`, () => { /* it is on screen too */ });
 });
 http.on('request', (req, res) => {
   const path = (req.url ?? '/').split('?')[0];
@@ -30,5 +35,9 @@ http.on('error', (e: NodeJS.ErrnoException) => {
 http.listen(port, () => {
   console.log(`[server] http://localhost:${port}`);
   for (const ip of lanAddresses()) console.log(`[server] on your network: http://${ip}:${port}`);
+  void buildState().then((s) => {
+    if (s === 'none') console.warn('[server] The game is not built yet, so these addresses show nothing. Run: npm run build');
+    if (s === 'old') console.warn('[server] These addresses show an OLD build of the game, slower and without the latest maps. Run: npm run build');
+  });
 });
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { game.close(); process.exit(0); });

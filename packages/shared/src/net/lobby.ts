@@ -23,7 +23,9 @@ export type LobbyClientMsg =
   | { t: 'hello'; name: string; device: string }
   | { t: 'chat'; text: string }
   | { t: 'invite'; to: number }
-  | { t: 'decline'; to: number };
+  | { t: 'decline'; to: number }
+  /** How the game runs on this computer, for the log of the host. Other players never see it. */
+  | { t: 'perf'; text: string };
 
 export type LobbyServerMsg =
   /** `key` proves to the game socket which lobby person is joining. `lan` is the server's own address, for the host's invite links. */

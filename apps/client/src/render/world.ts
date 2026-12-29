@@ -11,7 +11,7 @@ import { freeProps, loadProps } from './props.ts';
 import { makeSun, setFog } from './scene-setup.ts';
 import { loadSky, makeSky, type Sky } from './sky.ts';
 import { paintSky, type SkyArt } from './sky-art.ts';
-import { MAPS } from './textures.ts';
+import { dropCopies, MAPS } from './textures.ts';
 import { themeOf } from './themes.ts';
 
 /** Rows of each painted sky: stars need many, clouds do not. */
@@ -82,6 +82,9 @@ export class Worlds {
     return w;
   }
 
+  /** Call once the map has been drawn from every side. */
+  trim(): void { if (this.current) dropCopies(this.current.root, this.current.textures); }
+
   private free(w: World): void {
     const kept = this.recent;
     this.loaded.delete(w.map.name);
@@ -137,6 +140,7 @@ export class Worlds {
     const sunAt = (x: number, y: number, z: number) => light.reaches(physics, x, y, z);
     progress(0.9);
     if (map.props?.length) root.addChild(await loadProps(app, assets, map.props, sunAt));
+    light.release();
     app.root.addChild(root);
     app.root.addChild(sun);
     progress(1);

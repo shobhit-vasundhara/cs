@@ -39,11 +39,11 @@ export class GameServer {
 
   private readonly onResult: ((r: MatchResult) => void) | null;
 
-  /** `onResult` gets the outcome of every tournament match. */
-  constructor(http: Server, onResult: ((r: MatchResult) => void) | null = null) {
+  /** `onResult` gets the outcome of every tournament match, `onPerf` how the game runs for the players. */
+  constructor(http: Server, onResult: ((r: MatchResult) => void) | null = null, onPerf: ((line: string) => void) | null = null) {
     this.onResult = onResult;
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false });
-    this.lobby = new Lobby(() => this.list());
+    this.lobby = new Lobby(() => this.list(), onPerf);
     http.on('upgrade', (req: IncomingMessage, socket, head) => {
       const path = (req.url ?? '').split('?')[0];
       if (path !== '/ws' && path !== '/lobby') { socket.destroy(); return; }

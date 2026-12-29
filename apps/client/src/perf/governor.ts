@@ -87,8 +87,10 @@ export class Governor {
       return;
     }
     const before = { scale: this.scale, detail: this.detail, ms: mean }, scripts = script > this.period * 0.55;
-    if (scripts && this.detail < MAX_DETAIL && now > this.blocked.detail) this.detail++;
-    else if (!(script > mean * 0.6) && this.scale > MIN_SCALE && now > this.blocked.scale) {
+    const lessDetail = this.detail < MAX_DETAIL && now > this.blocked.detail, fewerPixels = !(script > mean * 0.6) && this.scale > MIN_SCALE && now > this.blocked.scale;
+    // When fewer pixels do not help, or there are none left to take, what is drawn has to give way.
+    if (lessDetail && (scripts || !fewerPixels)) this.detail++;
+    else if (fewerPixels) {
       // The further behind, the bigger the step, so that the first one already tells.
       const k = Math.sqrt(Math.max(0.5, Math.min(0.86, this.period / mean)));
       this.scale = Math.max(MIN_SCALE, Math.round(this.scale * k * 50) / 50);
@@ -109,7 +111,11 @@ export class Governor {
   private set(now: number): void { this.wait = now + SETTLE; this.apply(); }
 }
 
-/** The pace of the screen in ms: how often the browser asks for a picture while none is drawn. */
+/**
+ * The pace of the screen in ms: how often the browser asks for a picture while none is drawn. Never slower than 60 Hz: a
+ * weak computer is behind even then, and taking that for the pace of its screen would make 30 pictures a second look
+ * fine. A screen that really is slower shows in play, when fewer pixels change nothing.
+ */
 export async function measureScreen(app: pc.AppBase): Promise<number> {
   const draws = app.autoRender, t: number[] = [];
   app.autoRender = false;
@@ -121,7 +127,7 @@ export async function measureScreen(app: pc.AppBase): Promise<number> {
     })()]);
   } finally { app.autoRender = draws; }
   if (t.length < 8) return 1000 / 60;
-  return Math.max(1000 / 500, Math.min(1000 / 24, t.sort((a, b) => a - b)[t.length >> 1]));
+  return Math.max(1000 / 500, Math.min(1000 / 60, t.sort((a, b) => a - b)[t.length >> 1]));
 }
 
 /** Milliseconds the machine needs for one picture of what the camera sees now, drawn as fast as it can. */
@@ -129,8 +135,14 @@ export async function measureFrame(app: pc.AppBase): Promise<number> {
   const device = app.graphicsDevice, gpu = (device as unknown as { wgpu?: { queue: { onSubmittedWorkDone(): Promise<void> } } }).wgpu, gl = (device as unknown as { gl?: WebGL2RenderingContext }).gl;
   const finish = async () => {
     if (gpu) await gpu.queue.onSubmittedWorkDone();
-    // Reading a pixel back makes the browser wait until everything is drawn.
-    else gl?.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    else if (gl) {
+      // Reading a pixel back makes the browser wait until everything is drawn. It has to come from the canvas: with smooth
+      // edges the engine draws into a buffer of its own, reading that one is an error, and an error does not wait.
+      const was = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, was);
+    }
   };
   app.render();
   await finish();
@@ -139,8 +151,8 @@ export async function measureFrame(app: pc.AppBase): Promise<number> {
   // The fastest of a few rounds: anything else the computer does only ever adds time.
   for (let round = 0; round < 5 && (round < 2 || performance.now() - from < 250); round++) {
     const at = performance.now();
-    for (let i = 0; i < 4; i++) app.render();
-    await finish();
+    // One at a time: a picture that is drawn over at once may never be drawn at all.
+    for (let i = 0; i < 4; i++) { app.render(); await finish(); }
     best = Math.min(best, (performance.now() - at) / 4);
   }
   return best;

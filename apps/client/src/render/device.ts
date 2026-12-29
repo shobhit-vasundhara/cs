@@ -34,6 +34,9 @@ export async function createDevice(canvas: HTMLCanvasElement, pref: GfxPreferenc
 /** Chrome draws without the graphics card when it is switched off in its settings or its driver is blocked. */
 export const isSoftware = (renderer: string): boolean => /swiftshader|basic render|llvmpipe|software/i.test(renderer);
 
+/** Graphics built into the processor, as in most laptops. Apple's are fast enough. */
+export const isBuiltIn = (renderer: string): boolean => /intel(?!.*\barc\b)|radeon(\(tm\))? (graphics|vega|r[2-7] )|vega \d+ (mobile|graphics)|adreno|mali/i.test(renderer);
+
 function rendererName(device: pc.GraphicsDevice): string {
   const d = device as pc.GraphicsDevice & { unmaskedRenderer?: string; gpuAdapter?: { info?: { description?: string; vendor?: string; architecture?: string } } };
   if (d.unmaskedRenderer) return d.unmaskedRenderer;

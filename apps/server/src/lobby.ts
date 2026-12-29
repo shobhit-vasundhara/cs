@@ -13,7 +13,7 @@ interface Member {
   ws: WebSocket; id: number; key: string; name: string; device: string; ip: string; owner: boolean;
   room: Room | null; alive: boolean;
   /** Times of recent chat lines and invites, for rate limits. */
-  chats: number[]; invites: number[];
+  chats: number[]; invites: number[]; perfs: number[];
   /** Who invited this person, and when. */
   asked: Map<number, number>;
 }
@@ -23,6 +23,7 @@ export class Lobby {
   private readonly members = new Map<number, Member>();
   private readonly byKey = new Map<string, Member>();
   private readonly matches: () => OpenMatch[];
+  private readonly onPerf: ((line: string) => void) | null;
   private readonly timers: NodeJS.Timeout[];
   private nextId = 1;
   private dirty = false;
@@ -30,8 +31,10 @@ export class Lobby {
   /** Codes of matches already announced in the chat, oldest first. */
   private readonly announced = new Set<string>();
 
-  constructor(matches: () => OpenMatch[]) {
+  /** `onPerf` gets a line now and then about how the game runs for each player. */
+  constructor(matches: () => OpenMatch[], onPerf: ((line: string) => void) | null = null) {
     this.matches = matches;
+    this.onPerf = onPerf;
     this.timers = [setInterval(() => this.publish(), 750), setInterval(() => this.heartbeat(), 10_000)];
   }
 
@@ -43,7 +46,7 @@ export class Lobby {
   connect(ws: WebSocket, req: IncomingMessage): void {
     const ip = ipOf(req);
     if (this.members.size >= MAX_PEOPLE || [...this.members.values()].filter((m) => m.ip === ip).length >= MAX_PER_IP) { ws.close(1008, 'Too many connections'); return; }
-    const m: Member = { ws, id: this.nextId++, key: randomUUID(), name: '', device: '', ip, owner: isOwner(req), room: null, alive: true, chats: [], invites: [], asked: new Map() };
+    const m: Member = { ws, id: this.nextId++, key: randomUUID(), name: '', device: '', ip, owner: isOwner(req), room: null, alive: true, chats: [], invites: [], perfs: [], asked: new Map() };
     this.members.set(m.id, m);
     this.byKey.set(m.key, m);
     this.send(m, { t: 'you', id: m.id, key: m.key, owner: m.owner, ...(m.owner ? { lan: lanAddresses()[0] } : {}) });
@@ -79,7 +82,10 @@ export class Lobby {
     }
     if (!m.name) return;
     const now = Date.now();
-    if (msg.t === 'chat') {
+    if (msg.t === 'perf') {
+      const text = cleanText(msg.text, 400);
+      if (text && allow(m.perfs, now, 3, 60_000)) this.onPerf?.(`${m.name} (${m.device}): ${text}`);
+    } else if (msg.t === 'chat') {
       const text = cleanText(msg.text, 160);
       if (!text) return;
       if (!allow(m.chats, now, 5, 10_000)) { this.send(m, { t: 'note', text: 'You are writing too fast.' }); return; }

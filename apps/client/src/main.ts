@@ -3,7 +3,7 @@ import { buildDevRange } from '@sandline/shared/map/dev-range.ts';
 import { RULES } from '@sandline/shared/game/rules.ts';
 import { DEFAULT_MAP, getMap, mapId, type MapId } from '@sandline/shared/map/index.ts';
 import { SettingsStore } from './settings/settings.ts';
-import { createDevice, isSoftware } from './render/device.ts';
+import { createDevice, isBuiltIn, isSoftware } from './render/device.ts';
 import { endCompression } from './render/textures.ts';
 import { setupLighting, applyQuality } from './render/scene-setup.ts';
 import { ViewModel } from './render/viewmodel.ts';
@@ -21,6 +21,7 @@ import { ClientGame } from './game/client-game.ts';
 import { AudioEngine } from './audio/audio-engine.ts';
 import { Governor, measureFrame, measureScreen } from './perf/governor.ts';
 import { PerfMonitor } from './perf/perf-monitor.ts';
+import { PerfReport } from './perf/perf-report.ts';
 import { PerfPanel } from './ui/perf-panel.ts';
 import { Hud } from './ui/hud.ts';
 import { Lobby } from './net/lobby.ts';
@@ -28,14 +29,30 @@ import { seatKey } from './net/seat-key.ts';
 import { InviteCard } from './ui/invite.ts';
 import { ChatLine } from './ui/chat-line.ts';
 import { Menu, type PlayRequest } from './ui/menu.ts';
-import { checkCompatibility, showFatal } from './ui/compat.ts';
+import { cardName, checkCompatibility, showFatal } from './ui/compat.ts';
 import { LoadingScreen } from './ui/loading.ts';
 
 const ASSETS = `${import.meta.env.BASE_URL}assets`;
 
-/** Whether this graphics card needed plain shading last time. Edge smoothing can only be chosen before the first picture. */
+/** Whether this graphics card needed plain shading last time. Edge smoothing can only be chosen before the first picture, so on the first visit its name decides. */
 const WEAK = 'sandline.weak';
-const weak = (): boolean => { try { return localStorage.getItem(WEAK) === '1'; } catch { return false; } };
+const weak = (): boolean => { try { return (localStorage.getItem(WEAK) ?? (isBuiltIn(cardName) ? '1' : '0')) === '1'; } catch { return false; } };
+
+/**
+ * After sleep, a driver update or a crash the graphics card forgets everything. Light and models would come back black,
+ * so the page starts over; the address leads back to the match. Twice within a minute means that it would not help.
+ */
+function startOverWhenLost(device: pc.GraphicsDevice): void {
+  const KEY = 'sandline.lost';
+  device.on('devicelost', () => {
+    let before = 0;
+    try { before = Number(sessionStorage.getItem(KEY)) || 0; sessionStorage.setItem(KEY, String(Date.now())); } catch { /* not kept */ }
+    if (Date.now() - before < 60_000) { showFatal('The graphics card stopped working', ['Close other programs that use it, then reload the page.', 'If it happens again, update the graphics driver.']); return; }
+    const go = () => { if (!document.hidden) location.reload(); };
+    document.addEventListener('visibilitychange', go);
+    setTimeout(go, 500);
+  });
+}
 
 async function boot(): Promise<void> {
   const missing = checkCompatibility();
@@ -54,6 +71,8 @@ async function boot(): Promise<void> {
     showFatal('Could not start the renderer', ['Neither WebGPU nor WebGL 2 could be initialised.', String(e)]);
     return;
   }
+
+  startOverWhenLost(info.device);
 
   const app = new pc.AppBase(canvas);
   const opts = new pc.AppOptions();
@@ -112,7 +131,7 @@ async function boot(): Promise<void> {
     if (fresh) { ready = false; app.autoRender = true; loading.show(id); progress('Loading map', 0); }
     try {
       game.setWorld(await worlds.show(map, (k) => progress('Loading map', k * 0.85)));
-      if (fresh) { await game.warmUp((k) => progress('Preparing effects', 0.85 + k * 0.15)); endCompression(); await tune(); }
+      if (fresh) { await game.warmUp((k) => progress('Preparing effects', 0.85 + k * 0.15)); endCompression(); worlds.trim(); await tune(); }
     } catch (e) {
       console.error('[map]', e);
       throw new Error('Could not load the map. Check your connection and try again.');
@@ -219,7 +238,8 @@ async function boot(): Promise<void> {
       worlds.setLite(true);
       ms = await measureFrame(app);
     }
-    try { localStorage.setItem(WEAK, plain && s.quality !== 'low' ? '1' : '0'); } catch { /* not kept */ }
+    try { // Without edge smoothing a card looks faster than it is: only a clear lead brings it back, or it would change on every visit.
+      localStorage.setItem(WEAK, s.quality !== 'low' && (plain || (weak() && ms > budget * 0.6)) ? '1' : '0'); } catch { /* not kept */ }
     start = Math.max(0.5, Math.min(1, Math.floor(Math.sqrt(budget / ms) * 20) / 20));
     if (plain !== before) await game.warmUp(() => {});
     auto.reset(start, 0, pace);
@@ -249,6 +269,7 @@ async function boot(): Promise<void> {
 
   // Motion follows the display's own clock. The time at which a frame's script happens to run wanders by some
   // milliseconds, and moving the picture by that much more or less each frame shows as a fine stutter.
+  const report = new PerfReport((text) => lobby.send({ t: 'perf', text }));
   let clock = performance.now();
   app.maxDeltaTime = 0.25;
   let frameStart = 0;
@@ -262,6 +283,10 @@ async function boot(): Promise<void> {
     game.frame(clock, input.locked || devNoMenu);
     // Behind the menu the map is only a backdrop: 30 frames a second leave the processor alone.
     if (ready && game.net && input.locked && store.get().autoScale) auto.frame(now, lastCpu, game.calm);
+    if (ready && game.net && input.locked) report.frame(now, lastCpu, () => {
+      const g = info.device, heap = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
+      return `${worlds.current?.map.name} ${game.room ? 'offline' : `ping ${Math.round(game.net?.rtt ?? 0)}`} | ${info.type} ${info.renderer.slice(0, 90)} | ${g.width}x${g.height} dpr ${devicePixelRatio} ${store.get().quality} sharpness ${Math.round(auto.scale * 100)}% detail ${3 - auto.detail}/3${plain ? ' plain' : ''}${heap ? ` | heap ${Math.round(heap.usedJSHeapSize / 1e6)} MB` : ''}`;
+    });
     const idle = ready && !input.locked && !devNoMenu && (!game.net || !!game.room);
     app.autoRender = !idle;
     if (idle && now - drawnAt > 30) { app.renderNextFrame = true; drawnAt = now; }
@@ -279,6 +304,7 @@ async function boot(): Promise<void> {
   app.start();
   await game.warmUp((k) => progress('Preparing effects', 0.92 + k * 0.08));
   endCompression();
+  worlds.trim();
   await tune();
   loading.hide();
   if (isSoftware(info.renderer)) menu.message('Your browser is drawing without the graphics card, so the game will be slow. Turn on "Use graphics acceleration when available" in the browser settings under System, then restart the browser.');

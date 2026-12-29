@@ -66,7 +66,9 @@ In a match from Play Now nobody is the host: there `/map`, `/mode`, `/restart` a
 
 - Laptops with two graphics cards often give the browser the weak one. In Windows, open Settings, System, Display, Graphics, add your browser and choose High performance, then restart the browser.
 - In the browser settings under System, "Use graphics acceleration when available" must be on.
-- Play the built game (`npm run host`), not the development server.
+- Play the built game (`npm run host`), not the development server. The server warns at the start when the build is older than the source; run `npm run build` then.
+- Keep "Keep the frame rate steady" on in the video settings. It takes away pixels and effects when the computer falls behind.
+- The server prints a `[perf]` line for each player after 15 seconds of an online match and then every minute, and adds it to `perf.log`: frame rate, late frames, script time, graphics card, resolution and ping. High script time means the processor is the slow part; low script time with a low frame rate means the graphics card is, or that the browser uses the wrong one.
 
 ## Develop
 

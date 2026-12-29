@@ -8,6 +8,8 @@ import { buildDecor } from '../src/render/decor.ts';
 import { filter, Lightmap, unfilter } from '../src/render/lightmap.ts';
 import { buildMapEntity } from '../src/render/map-mesh.ts';
 import { Governor } from '../src/perf/governor.ts';
+import { PerfReport } from '../src/perf/perf-report.ts';
+import { isBuiltIn } from '../src/render/device.ts';
 
 for (const { id } of MAPS) test(`${id}: the baked light belongs to the current map (if not: npm run bake)`, () => {
   const map = getMap(id), light = new Lightmap(map.sunDir), none = null as never;
@@ -55,8 +57,26 @@ test('the governor gets back to the pace of the screen and stays there', () => {
   assert.ok(fast.g.scale < 0.86, `144 Hz: ${fast.g.scale}`);
   const scripts = play(60, (g) => [5, 20 - 5 * g.detail]);
   assert.ok(scripts.g.detail >= 1 && scripts.g.scale === 1 && scripts.late < 60, `slow scripts: ${scripts.late}`);
+  // Work outside the page's own scripts that has nothing to do with pixels, as Direct3D has on Windows.
+  const draws = play(60, (g, t) => [20 - 5 * g.detail + (t % 100 < 17 ? 1 : 0), 4]);
+  assert.ok(draws.g.detail >= 1 && draws.late < 120, `slow drawing: ${draws.late} late, detail ${draws.g.detail}`);
   const hitch = play(60, (_, t) => [t % 5000 < 17 ? 30 : 6, 3]);
   assert.ok(hitch.g.scale === 1 && hitch.g.detail === 0, 'one late frame now and then changes nothing');
   const fight = play(60, (g, t) => [(t > 10000 && t < 15000 ? 24 : 9) * g.scale ** 2, 4], 90);
   assert.ok(fight.g.scale > 0.95, `back to sharp after a fight: ${fight.g.scale}`);
+});
+
+test('the performance line counts late frames and leaves out breaks', () => {
+  const lines: string[] = [], r = new PerfReport((t) => lines.push(t));
+  let t = 0;
+  for (let i = 0; i < 800; i++) { t += i === 300 ? 60_000 : i % 100 === 50 ? 100 : 20; r.frame(t, 5, () => 'about'); }
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^48 fps, usual 20 ms, p99 (20|100), worst 100, late (1\.\d|0\.9)%, script 5\.0 ms \| about$/);
+});
+
+test('graphics cards built into the processor are told from real ones', () => {
+  const D = (n: string) => `ANGLE (X, ${n} (0x00001234) Direct3D11 vs_5_0 ps_5_0, D3D11)`;
+  for (const n of ['Intel(R) UHD Graphics 620', 'Intel(R) HD Graphics 4000', 'Intel(R) Iris(R) Xe Graphics', 'AMD Radeon(TM) Graphics', 'AMD Radeon(TM) Vega 8 Graphics']) assert.ok(isBuiltIn(D(n)), n);
+  for (const n of ['NVIDIA GeForce GTX 1650', 'AMD Radeon RX 6600', 'Radeon RX Vega 64', 'Intel(R) Arc(TM) A750 Graphics']) assert.ok(!isBuiltIn(D(n)), n);
+  assert.ok(!isBuiltIn('ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)'));
 });
