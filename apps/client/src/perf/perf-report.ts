@@ -20,6 +20,9 @@ export class PerfReport {
   /** The picture stood still, up to several seconds: how long, and how much of it was the game's own script. */
   onFreeze: ((now: number, ms: number, cpu: number) => void) | null = null;
 
+  /** Far too slow, and not because of the game's own script. */
+  onSlow: (() => void) | null = null;
+
   constructor(send: (text: string) => void) { this.send = send; }
 
   /** Call for every frame of play. `about` describes the computer and the settings. */
@@ -45,6 +48,7 @@ export class PerfReport {
     let late = 0;
     for (let i = Math.ceil(usual * 1.5); i <= LONGEST; i++) late += this.count[i];
     this.send(`${(this.frames / this.time * 1000).toFixed(0)} fps, usual ${usual} ms, p99 ${this.at(0.99)}, worst ${this.worst.toFixed(0)}, late ${(late / this.frames * 100).toFixed(1)}%, script ${(this.cpu / this.frames).toFixed(1)} ms | ${about}`);
+    if (this.time / this.frames > 40 && this.cpu < this.time * 0.35) this.onSlow?.();
     this.count.fill(0);
     this.frames = this.time = this.cpu = this.worst = 0;
     this.due = this.period;

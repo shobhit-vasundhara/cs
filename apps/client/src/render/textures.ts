@@ -25,13 +25,19 @@ function canCompress(device: pc.GraphicsDevice): boolean {
   return !broken && !!d.extCompressedTextureS3TC && (device.isWebGPU || !!d.extCompressedTextureS3TC_SRGB) && typeof OffscreenCanvas !== 'undefined';
 }
 
-const SAMPLING = { minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_LINEAR, anisotropy: 8 };
+/** How often a picture on a slanted surface is read, at most. */
+export const SHARP = 8;
+const SAMPLING = { minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_LINEAR, anisotropy: SHARP };
+
+let half = false;
+/** Load large pictures at half their size from now on: a quarter of the memory, for weak graphics cards. */
+export function halfPictures(): void { half = true; }
 
 /** Block-compressed texture from an image, or null when this device or browser cannot. */
-export async function compress(device: pc.GraphicsDevice, src: Blob | ImageBitmap, kind: TexKind, flip: boolean, name: string, wrap: { u: number; v: number }): Promise<pc.Texture | null> {
+export async function compress(device: pc.GraphicsDevice, src: Blob | ImageBitmap, kind: TexKind, flip: boolean, name: string, wrap: { u: number; v: number }, small = false): Promise<pc.Texture | null> {
   if (!canCompress(device)) return null;
   const all = pool(), id = nextId++;
-  const d = await new Promise<Done | null>((ok) => { waiting.set(id, ok); all[id % all.length].postMessage({ id, src, kind, flip } satisfies Job); });
+  const d = await new Promise<Done | null>((ok) => { waiting.set(id, ok); all[id % all.length].postMessage({ id, src, kind, flip, half: small && half } satisfies Job); });
   if (!d || d.error) { if (d) console.warn('[textures]', name, d.error); return null; }
   const tex = new pc.Texture(device, {
     name, width: d.width, height: d.height, mipmaps: true, levels: d.levels,
@@ -47,7 +53,7 @@ export async function compress(device: pc.GraphicsDevice, src: Blob | ImageBitma
 export async function loadTexture(device: pc.GraphicsDevice, url: string, kind: TexKind, flip = true): Promise<pc.Texture> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`asset ${url}: HTTP ${res.status}`);
-  const blob = await res.blob(), small = await compress(device, blob, kind, flip, url, { u: pc.ADDRESS_REPEAT, v: pc.ADDRESS_REPEAT });
+  const blob = await res.blob(), small = await compress(device, blob, kind, flip, url, { u: pc.ADDRESS_REPEAT, v: pc.ADDRESS_REPEAT }, true);
   if (small) return small;
   const bmp = await createImageBitmap(blob, { imageOrientation: flip ? 'flipY' : 'none' });
   const tex = new pc.Texture(device, {
@@ -97,7 +103,7 @@ export async function compressModel(device: pc.GraphicsDevice, res: pc.Container
     if (!(src instanceof ImageBitmap) || t.width < 64 || t.height < 64) return;
     // A normal map also read as something else must keep its channels.
     if (kind === 'normal' && at.some(([, k]) => !/ormalMap$/.test(k))) return;
-    const small = await compress(device, src, kind, false, t.name, { u: t.addressU, v: t.addressV });
+    const small = await compress(device, src, kind, false, t.name, { u: t.addressU, v: t.addressV }, true);
     if (!small) return;
     for (const [m, k] of at) (m as unknown as Record<string, unknown>)[k] = small;
     for (const a of (res as unknown as { textures: pc.Asset[] }).textures) if (a.resource === t) a.resource = small;

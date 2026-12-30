@@ -39,10 +39,11 @@ export class PostFx {
   }
 
   /** `scale`: share of the canvas per side that is drawn. `samples`: smoothness of edges, 1, 2 or 4. */
-  apply(q: QualityPreset, scale: number, samples: number): void {
+  apply(q: QualityPreset, scale: number, samples: number, soft = false): void {
     const { frame: f, screen } = this, on = q === 'high' || q === 'ultra';
     screen.scale = scale;
     screen.samples = samples;
+    screen.soft = soft;
     // The one that goes off first: each of them takes over the camera.
     if (on) screen.enabled = false; else enable(f, false);
     if (!on) { screen.enabled = true; screen.update(); return; }

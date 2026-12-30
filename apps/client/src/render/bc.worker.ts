@@ -1,16 +1,17 @@
 import { encode, halve, type TexKind } from './bc.ts';
 
-export interface Job { id: number; src: Blob | ImageBitmap; kind: TexKind; flip: boolean }
+export interface Job { id: number; src: Blob | ImageBitmap; kind: TexKind; flip: boolean; /** Large pictures at half their size. */ half: boolean }
 export interface Done { id: number; width: number; height: number; alpha: boolean; levels: Uint8Array[]; error?: string }
 
 const post = (d: Done) => (self as unknown as Worker).postMessage(d, d.levels.map((l) => l.buffer));
 
 self.onmessage = async (e: MessageEvent<Job>) => {
-  const { id, src, kind, flip } = e.data;
+  const { id, src, kind, flip, half } = e.data;
   try {
     const bmp = await createImageBitmap(src, { imageOrientation: flip ? 'flipY' : 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    const k = half && Math.min(bmp.width, bmp.height) >= 1024 ? 2 : 1;
     // Blocks are 4 texels wide.
-    let w = Math.ceil(bmp.width / 4) * 4, h = Math.ceil(bmp.height / 4) * 4;
+    let w = Math.ceil(bmp.width / k / 4) * 4, h = Math.ceil(bmp.height / k / 4) * 4;
     const g = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true })!;
     g.drawImage(bmp, 0, 0, w, h);
     bmp.close();

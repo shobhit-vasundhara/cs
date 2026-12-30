@@ -24,6 +24,8 @@ export class Governor {
   private trial: { scale: number; detail: number; ms: number } | null = null;
   private readonly blocked = { scale: 0, detail: 0 };
   private goodSince = -1;
+  /** Frames over a quarter of a second since the last half second that could be measured. */
+  private gaps = 0;
   private raised: { scale: number; detail: number; at: number } | null = null;
   private patience = 20000;
 
@@ -44,8 +46,17 @@ export class Governor {
 
   /** `cpu`: script time of the last frame in ms. `calm`: nothing is lost if a frame takes longer now. */
   frame(now: number, cpu: number, calm = true): void {
-    if (this.last < 0 || now - this.last > 250) { this.pause(); this.last = this.from = now; this.wait = now + SETTLE; return; }
+    if (this.last < 0) { this.pause(); this.last = this.from = now; this.wait = now + SETTLE; return; }
     const ms = now - this.last;
+    if (ms > 250) {
+      // Once is a break or an accident. Several without a good moment in between: this is how slow the computer is.
+      const stuck = ms < 1500 && ++this.gaps >= 3;
+      this.pause();
+      this.last = this.from = now;
+      this.wait = now + SETTLE;
+      if (stuck) { this.gaps = 0; this.trial = null; this.lower(now, ms, cpu); this.trial = null; }
+      return;
+    }
     this.last = now;
     // Changing the resolution costs a moment itself: do not count that.
     if (now < this.wait) { this.from = now; return; }
@@ -54,6 +65,7 @@ export class Governor {
     if (now - this.from < WINDOW || this.times.length < 12) return;
     const t = this.times.sort((a, b) => a - b), n = t.length, mean = (now - this.from) / n, script = this.busy / n, mid = t[n >> 1];
     this.period = Math.min(this.period, mid);
+    this.gaps = 0;
     // One late frame can happen to anyone; two or more in half a second are a pattern.
     const late = t.filter((v) => v > this.period * 1.4).length, bad = late >= 2 && late / n > 0.06 || mean > this.period * 1.12;
     this.from = now;
@@ -110,18 +122,23 @@ export class Governor {
 }
 
 /** A way to draw the game, and the least share of the pixels per side that it is still worth having for. */
-export interface Look { plain: boolean; samples: number; least: number }
+export interface Look { lite: 0 | 1 | 2; samples: number; least: number }
 
 /** The best look that this computer can draw within `budget` ms, and with how many of its pixels. `looks`: best first. */
 export async function chooseLook(looks: Look[], budget: number, measure: (look: Look, scale: number) => Promise<number>): Promise<{ look: Look; scale: number }> {
   for (const look of looks) {
-    const whole = await measure(look, 1);
+    let whole = await measure(look, 1);
     if (whole <= budget) return { look, scale: 1 };
     // Far too slow for this look with any number of its pixels, and times that long say little about what a pixel costs.
     if (whole > budget * 4) continue;
     // With half the width and height a quarter of the pixels is left. What does not get faster with that is the work of
     // the processor, or another program that keeps the computer busy: a blurry picture would not help against it.
-    const pixels = Math.max(0.01, (whole - await measure(look, 0.5)) * 4 / 3), room = Math.max(budget * 0.4, budget - (whole - pixels));
+    let part = await measure(look, 0.5);
+    // Fewer pixels cannot take longer: something else held the computer up. Believe the better of two tries.
+    if (part > whole * 1.15) { part = Math.min(part, await measure(look, 0.5)); whole = Math.min(whole, await measure(look, 1)); }
+    if (whole <= budget) return { look, scale: 1 };
+    if (part > whole * 1.15) continue;
+    const pixels = Math.max(0.01, (whole - part) * 4 / 3), room = Math.max(budget * 0.4, budget - (whole - pixels));
     const scale = Math.min(1, Math.floor(Math.sqrt(room / pixels) * 20) / 20);
     if (scale >= look.least) return { look, scale };
   }

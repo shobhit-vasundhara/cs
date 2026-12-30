@@ -8,7 +8,8 @@ import { buildDecor } from '../src/render/decor.ts';
 import { GRID_BYTES } from '../src/render/light-grid.ts';
 import { filter, Lightmap, unfilter } from '../src/render/lightmap.ts';
 import { buildMapEntity } from '../src/render/map-mesh.ts';
-import { chooseLook, Governor } from '../src/perf/governor.ts';
+import { isWeak } from '../src/perf/weak.ts';
+import { chooseLook, Governor, type Look } from '../src/perf/governor.ts';
 import { PerfReport } from '../src/perf/perf-report.ts';
 
 for (const { id } of MAPS) test(`${id}: the baked light belongs to the current map (if not: npm run bake)`, () => {
@@ -70,8 +71,8 @@ test('the governor gets back to the pace of the screen and stays there', () => {
 });
 
 test('the start picks the best look that a computer can draw', async () => {
-  const looks = [{ plain: false, samples: 4, least: 0.9 }, { plain: false, samples: 2, least: 0.85 }, { plain: true, samples: 2, least: 0.6 }, { plain: true, samples: 1, least: 0.5 }];
-  const pick = (gpu: number, other: number) => chooseLook(looks, 9, async (l, k) => other + gpu * (l.plain ? 0.6 : 1) * (1 + l.samples * 0.1) * k * k);
+  const looks: Look[] = [{ lite: 0, samples: 4, least: 0.9 }, { lite: 0, samples: 2, least: 0.85 }, { lite: 1, samples: 2, least: 0.6 }, { lite: 1, samples: 1, least: 0.5 }];
+  const pick = (gpu: number, other: number) => chooseLook(looks, 9, async (l, k) => other + gpu * (l.lite ? 0.6 : 1) * (1 + l.samples * 0.1) * k * k);
   assert.deepEqual(await pick(3, 1), { look: looks[0], scale: 1 });
   assert.deepEqual(await pick(2, 12), { look: looks[0], scale: 1 }, 'a busy processor does not make the picture blurry');
   const laptop = await pick(16, 2), old = await pick(60, 3);
@@ -79,6 +80,27 @@ test('the start picks the best look that a computer can draw', async () => {
   assert.deepEqual(old, { look: looks[3], scale: 0.5 });
   // So slow that the times are noise, and half the pixels seem to cost as much as all of them.
   assert.deepEqual(await chooseLook(looks, 9, async (_, k) => (k < 1 ? 340 : 320)), { look: looks[3], scale: 0.5 });
+  // As it happened on a GeForce GT 710: something held the computer up during one measurement, and that once made it look fast.
+  const real = [[20.9, 13.1], [21.8, 12.3], [12.6, 9.1], [11, 8]];
+  let hiccup = 1;
+  const small = await chooseLook(looks, 9, async (l, k) => (l === looks[1] && k < 1 && hiccup-- > 0 ? 77.7 : real[looks.indexOf(l)][k < 1 ? 1 : 0]));
+  assert.equal(small.look, looks[2]);
+  assert.ok(small.scale < 1);
+});
+
+test('frames of a third of a second lower the resolution too, a single break does not', () => {
+  const run = (gaps: number) => { const g = new Governor(() => {}); let t = 0; const go = (ms: number) => { t += ms; g.frame(t, 4); }; go(1); for (let i = 0; i < gaps; i++) go(400); return g.scale; };
+  assert.equal(run(2), 1);
+  assert.ok(run(4) < 1);
+});
+
+test('weak graphics cards are known by name, on Windows only', () => {
+  const win = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)';
+  const angle = (n: string) => `ANGLE (NVIDIA, ${n} (0x0000128B) Direct3D11 vs_5_0 ps_5_0, D3D11)`;
+  for (const n of ['NVIDIA GeForce GT 710', 'NVIDIA GeForce 920M', 'Intel(R) HD Graphics 4600', 'AMD Radeon HD 6450', 'AMD Radeon R5 Graphics']) assert.ok(isWeak(angle(n), win, null, ''), n);
+  for (const n of ['NVIDIA GeForce GTX 750 Ti', 'NVIDIA GeForce RTX 3060', 'Intel(R) UHD Graphics 770', 'AMD Radeon RX 580', 'AMD Radeon(TM) Graphics']) assert.ok(!isWeak(angle(n), win, null, ''), n);
+  assert.ok(isWeak('some card', win, null, 'some card'), 'the last visit found out');
+  assert.ok(!isWeak('Intel(R) HD Graphics 4600', mac, null, ''));
 });
 
 test('the performance line counts late frames and leaves out breaks', () => {

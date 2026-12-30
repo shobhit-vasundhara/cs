@@ -76,9 +76,12 @@ test('commands: a running hosted match is protected, paused, restarted and ended
   for (const line of ['/name Zed', '/rs']) { const old = b.heard(); b.say(line); assert.notEqual(b.heard(), old); }
   assert.ok(room.sim.players.some((p) => p.name === 'Player B'));
   a.say('/pause');
+  assert.equal(room.sim.match.pauseBy, 'Player A');
   run(30);
   assert.deepEqual([room.sim.match.phase, room.sim.match.paused], ['freeze', true]);
+  assert.equal(room.sim.match.pauseEnds, 0, 'the host may take as long as needed');
   a.say('/resume');
+  assert.equal(room.sim.match.pauseBy, '');
   run(8);
   assert.deepEqual([room.sim.match.phase, room.sim.match.paused], ['live', false]);
   room.sim.match.scoreT = 3;

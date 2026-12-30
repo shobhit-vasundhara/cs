@@ -100,6 +100,7 @@ export class ClientGame {
   private readonly to = vec3();
   private readonly ground = vec3();
   private extra = false;
+  private paused = false;
   private readonly slope = vec3();
   private readonly rods = new Float32Array(RODS * 8);
   private readonly impacts: WorldImpact[] = [];
@@ -163,6 +164,7 @@ export class ClientGame {
     input.onAction('drop', () => this.net?.send({ t: 'drop' }));
     input.onAction('ready', () => {
       const n = this.net, me = n?.roster.find((r) => r.id === n.id);
+      if (n?.options?.cup && me?.host && n.match?.paused && n.match.pauseBy) { n.send({ t: 'chat', text: '/resume', team: false }); deps.audio.play('ui', null, 0.6); return; }
       if (!n?.options?.cup || !n.match?.waiting || !me || (me.spec && !me.host)) return;
       n.send(me.host ? { t: 'start' } : { t: 'ready', on: !me.ready });
       deps.audio.play('ui', null, 0.6);
@@ -714,6 +716,8 @@ export class ClientGame {
     const extra = m.mode === 'tdm' && m.phase === 'live' && !m.waiting && t >= m.endsAt;
     if (extra && !this.extra) hud.announce(this.time, 'Next kill wins', 'Level when the time ran out', '', 4);
     this.extra = extra;
+    if (this.paused && !m.paused && m.phase === 'freeze') { hud.announce(this.time, 'Match goes on', `The round starts in ${RULES.freeze} seconds`, '', 3.5); audio.play('ui', null, 0.6); }
+    this.paused = m.paused;
     if (this.wasAlive && !alive) { this.deathAt = this.time; hud.buy.show(false); hud.menu.close(); this.torch.enabled = false; }
     this.wasAlive = alive;
 
@@ -836,7 +840,7 @@ export class ClientGame {
     const site = this.siteAt(mv.pos);
     if (words) {
       hud.setMatch(m, t, n.roster, n.id);
-      if (n.options?.cup) hud.setCup(m, n.roster, n.id, n.room); else hud.setWaiting(m.waiting, this.room ? '' : n.room);
+      if (n.options?.cup) hud.setCup(m, t, n.roster, n.id, n.room); else hud.setWaiting(m.waiting, this.room ? '' : n.room);
       hud.setPlace(site ? `Bomb site ${site}` : '');
       hud.setHint(this.hint(alive, site, mv.pos, t));
       hud.setNet(`${this.fps} fps   ${this.room ? 'offline' : `ping ${Math.round(n.rtt)}   ${n.room}`}`);

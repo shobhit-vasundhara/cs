@@ -158,7 +158,7 @@ export class GameSim {
     this.mover = new PlayerMover(this.world);
     this.nav = nav ?? new NavGrid(this.world, map.spawns.map((s) => s.pos));
     this.match = {
-      mode: options.mode, phase: 'live', waiting: false, paused: false, endsAt: 0, buyUntil: 0, round: 0, scoreT: 0, scoreCT: 0, winner: '', reason: '', mvp: '',
+      mode: options.mode, phase: 'live', waiting: false, paused: false, pauseBy: '', pauseEnds: 0, endsAt: 0, buyUntil: 0, round: 0, scoreT: 0, scoreCT: 0, winner: '', reason: '', mvp: '',
       bomb: { state: 'none', carrier: -1, x: 0, y: 0, z: 0, site: '', at: 0 }, items: [],
     };
   }

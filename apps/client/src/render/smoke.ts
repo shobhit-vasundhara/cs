@@ -81,7 +81,10 @@ export class Smokes {
   private readonly app: pc.AppBase;
   private readonly camera: pc.Entity;
   private readonly mesh: pc.Mesh;
-  private readonly mat: pc.ShaderMaterial;
+  /** The full look, and one that adds up half as many places along each line of sight. */
+  private readonly mats: pc.ShaderMaterial[];
+  /** Which of them. A small graphics card chokes on a cloud that fills the picture. */
+  private cheap = 0;
   /** Where the smoke goes. Set by the game with each map. */
   place: SmokePlace | null = null;
 
@@ -98,13 +101,20 @@ export class Smokes {
     this.mesh.aabb = new pc.BoundingBox(new pc.Vec3(), new pc.Vec3(HALF, TALL / 2, HALF));
     // Otherwise it would go away together with the first cloud.
     this.mesh.incRefCount();
-    this.mat = new pc.ShaderMaterial({ uniqueName: 'smoke', attributes: { aPosition: pc.SEMANTIC_POSITION }, vertexGLSL: VS_GLSL, fragmentGLSL: FS_GLSL, vertexWGSL: VS_WGSL, fragmentWGSL: FS_WGSL });
-    this.mat.blendType = pc.BLEND_NORMAL;
-    this.mat.depthWrite = false;
-    this.mat.cull = pc.CULLFACE_NONE;
-    this.mat.setParameter('uPuffs', puffs(app.graphicsDevice));
-    this.mat.update();
+    this.mats = [4, 2].map((steps) => {
+      const set = (code: string) => code.replace('STEPS_HERE', String(steps));
+      const m = new pc.ShaderMaterial({ uniqueName: `smoke${steps}`, attributes: { aPosition: pc.SEMANTIC_POSITION }, vertexGLSL: VS_GLSL, fragmentGLSL: set(FS_GLSL), vertexWGSL: VS_WGSL, fragmentWGSL: set(FS_WGSL) });
+      m.blendType = pc.BLEND_NORMAL;
+      m.depthWrite = false;
+      m.cull = pc.CULLFACE_NONE;
+      m.setParameter('uPuffs', puffs(app.graphicsDevice));
+      m.update();
+      return m;
+    });
   }
+
+  /** Set behind the loading screen, before the effects are prepared. */
+  set lite(on: boolean) { this.cheap = on ? 1 : 0; for (const c of this.clouds) c.mi.material = this.mats[this.cheap]; }
 
   get any(): boolean { return this.clouds.length > 0; }
 
@@ -117,7 +127,7 @@ export class Smokes {
       name: 'smoke-cells', width: W, height: W, depth: H, volume: true, format: pc.PIXELFORMAT_RGBA8, mipmaps: false, minFilter: pc.FILTER_LINEAR, magFilter: pc.FILTER_LINEAR,
       addressU: pc.ADDRESS_CLAMP_TO_EDGE, addressV: pc.ADDRESS_CLAMP_TO_EDGE, addressW: pc.ADDRESS_CLAMP_TO_EDGE, levels: [lightUp(cells, w, x0, y0, z0)],
     });
-    const mi = new pc.MeshInstance(this.mesh, this.mat), e = new pc.Entity('smoke');
+    const mi = new pc.MeshInstance(this.mesh, this.mats[this.cheap]), e = new pc.Entity('smoke');
     e.addComponent('render', { meshInstances: [mi], castShadows: false, receiveShadows: false });
     e.setPosition(at.x, y0 + TALL / 2, at.z);
     mi.drawBucket = 125;
@@ -266,7 +276,7 @@ uniform vec3 uState;
 uniform vec2 uCut;
 varying vec3 vRay;
 varying float vNear;
-const int STEPS = 4;
+const int STEPS = STEPS_HERE;
 void main(void) {
 	vec3 a = (view_position - uFrom) / uSize, b = vRay / uSize;
 	vec3 t0 = -a / b, t1 = (1.0 - a) / b, lo = min(t0, t1), hi = max(t0, t1);
@@ -333,7 +343,7 @@ uniform uState: vec3f;
 uniform uCut: vec2f;
 varying vRay: vec3f;
 varying vNear: f32;
-const STEPS: i32 = 4;
+const STEPS: i32 = STEPS_HERE;
 @fragment
 fn fragmentMain(input: FragmentInput) -> FragmentOutput {
 	var output: FragmentOutput;

@@ -113,7 +113,10 @@ test('hosted match: a lost player keeps seat, money and score; the match waits i
   assert.equal(m.paused, false, 'the running round is played on');
   run(RULES.round + RULES.roundEnd);
   assert.deepEqual([m.phase, m.paused, m.round], ['freeze', true, 2]);
+  const ends = m.pauseEnds;
+  assert.ok(ends > room.sim.time && ends <= room.sim.time + RULES.cupPause, 'everyone can see how long the wait is at most');
   run(60);
+  assert.ok(Math.abs(m.pauseEnds - ends) < 0.5);
   assert.equal(m.phase, 'freeze');
   const back = join(2, 'auto');
   assert.equal(back.err, null);
@@ -121,7 +124,7 @@ test('hosted match: a lost player keeps seat, money and score; the match waits i
   assert.ok(p.alive && !p.away && p.kills === 3 && p.money >= 5000 && p.team === 'T');
   assert.equal(p.lastSeq, 0, 'commands of the new page are accepted');
   run(1);
-  assert.equal(m.paused, false);
+  assert.deepEqual([m.paused, m.pauseEnds], [false, 0]);
   assert.ok(m.endsAt - room.sim.time > RULES.freeze - 1.5, 'time to buy after the pause');
   run(6);
   assert.equal(m.phase, 'live');

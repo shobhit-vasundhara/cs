@@ -70,6 +70,17 @@ b.T, em.T { color: var(--t); } b.CT, em.CT { color: var(--ct); }
 .ann { position: absolute; left: 50%; top: 24%; transform: translateX(-50%); text-align: center; opacity: 0; transition: opacity .3s; } .ann.on { opacity: 1; }
 .ann b { display: block; font-size: 22px; line-height: 1.4; } .ann span { font-size: 14px; } .ann.T b { color: var(--t); } .ann.CT b { color: var(--ct); } .ann.bad b { color: var(--bad); }
 .wait { position: absolute; left: 50%; top: 66px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 4px; align-items: center; padding: 11px 20px 13px; background: var(--glass); border: 1px solid var(--rim); border-radius: 8px; text-align: center; line-height: 1.45; } .wait b { font-size: 17px; } .wait kbd { font: inherit; font-weight: 700; color: #fff; }
+
+/* Hosted match stands still: a band across the middle, with both teams beside the reason */
+.pause { position: absolute; inset: 0; display: grid; align-items: center; background: rgba(0,0,0,.5); animation: pause-in .25s ease-out; } @keyframes pause-in { from { opacity: 0; } }
+.pause section { display: grid; grid-template-columns: minmax(0, 1fr) minmax(auto, 640px) minmax(0, 1fr); gap: clamp(20px, 4vw, 72px); align-items: center; padding: clamp(18px, 3.6vh, 38px) 24px; background: rgba(0,0,0,.78); border: solid var(--hud); border-width: 2px 0; text-align: center; }
+.pause h2 { display: flex; justify-content: center; align-items: center; gap: .42em; margin: 0; font: 700 clamp(34px, 5.2vw, 76px)/1.05 var(--num); white-space: nowrap; } .pause h2 i { width: .5em; height: .72em; border: solid; border-width: 0 .17em; }
+.pause p { margin: 0; line-height: 1.5; } .pause .score { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 12px; font-size: 15px; } .pause .score span:first-child { text-align: right; } .pause .score span:last-child { text-align: left; } .pause .score b { margin: 0 8px; font: 700 26px/1 var(--num); vertical-align: -3px; } .pause .CT { color: var(--ct); } .pause .T { color: var(--t); }
+.pause .why { margin-top: 16px; font-size: 18px; color: #fff; overflow-wrap: anywhere; } .pause .left { display: block; margin-top: 8px; font: 700 clamp(40px, 5vw, 64px)/1.1 var(--num); font-variant-numeric: tabular-nums; } .pause .left:empty { display: none; } .pause .how { margin-top: 12px; font-size: 14px; } .pause kbd { display: inline-block; padding: 1px 9px; margin: 0 3px; border: 1px solid; font: inherit; font-weight: 700; color: #fff; }
+.pause ul { list-style: none; margin: 0; padding: 0; font-size: 16px; line-height: 1.9; min-width: 0; } .pause li { display: flex; align-items: center; gap: 10px; } .pause ul:first-child { color: var(--ct); } .pause ul:first-child li { flex-direction: row-reverse; } .pause ul:last-child { color: var(--t); }
+.pause li i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ally); } .pause li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pause .away span { opacity: .55; } .pause .away i { background: var(--bad); animation: pause-away 1s steps(2, jump-none) infinite alternate; } @keyframes pause-away { to { opacity: .2; } } .pause li small { font-size: 12px; color: #fff; }
+#hud.paused :is(.top, .ann, .target, .marks, #crosshair) { visibility: hidden; } #hud.paused .textmenu { z-index: 4; padding: 12px 18px; background: rgba(0,0,0,.9); }
+@media (max-width: 900px) { .pause section { grid-template-columns: 1fr; } .pause ul { display: none; } } @media (prefers-reduced-motion: reduce) { .pause, .pause .away i { animation: none; } }
 .hint { position: absolute; left: 50%; bottom: 14%; transform: translateX(-50%); font-size: 14px; line-height: 1.5; text-align: center; white-space: pre-line; }
 .prog { position: absolute; left: 50%; bottom: 32%; transform: translateX(-50%); width: 280px; text-align: center; } .prog div { height: 12px; border: 1px solid var(--hud); padding: 2px; margin-top: 6px; background: rgba(0,0,0,.3); } .prog i { display: block; height: 100%; background: var(--hud); }
 .net { position: absolute; right: 8px; bottom: 3px; font-size: 11px; opacity: .85; white-space: pre; } .speedo { position: absolute; left: 50%; bottom: 10%; transform: translateX(-50%); font-weight: 700; }
@@ -87,7 +98,7 @@ b.T, em.T { color: var(--t); } b.CT, em.CT { color: var(--ct); }
 .board table { width: 100%; table-layout: fixed; border-collapse: collapse; font-variant-numeric: tabular-nums; } .board :is(th, td) { text-align: right; padding: 3px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .board th { font-weight: 400; padding: 6px; border-bottom: 1px solid #ff8c00; }
 .board :is(th, td):first-child { text-align: left; width: 30%; } .board :is(th, td):nth-child(2) { width: 11%; text-align: left; } .board tbody.T { color: var(--t); } .board tbody.CT { color: var(--ct); } .board .S { color: #ccc; }
 .board .head td { padding-top: 14px; border-bottom: 1px solid currentColor; } .board .head td:nth-child(4) { font-weight: 700; font-size: 16px; } .board tr:not(.head) td:nth-child(2) { color: #ffd76a; } .board .dead td { opacity: .62; } .board .me td { background: rgba(255,255,255,.13); } .board small { opacity: .75; }
-#hud:has(.board:not(.hidden)) :is(.ann, .wait, .hint, .slots, .textmenu, .buy), #hud:has(.wait:not(.hidden)) .ann { visibility: hidden; }
+#hud:has(.board:not(.hidden)) :is(.ann, .wait, .pause, .hint, .slots, .textmenu, .buy), #hud:has(.wait:not(.hidden, .soon)) .ann { visibility: hidden; }
 
 /* Watching someone */
 .spec { position: absolute; left: 0; right: 0; bottom: 0; padding: 9px 22px 11px; text-align: center; background: var(--glass); }
@@ -112,7 +123,7 @@ b.T, em.T { color: var(--t); } b.CT, em.CT { color: var(--ct); }
 .stat { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; margin-top: 11px; } .stat i { grid-column: 1 / -1; height: 4px; background: linear-gradient(90deg, var(--hud) calc(var(--k) * 100%), var(--line) 0); }
 .buy footer { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .buy footer p { margin: 0 0 0 auto; font-size: 12px; } .buy button.small { display: flex; gap: 8px; min-height: 0; padding: 7px 12px; font-size: 13px; }
 @media (max-width: 900px) { .buy { grid-template-columns: 1fr; } .buy aside { display: none; } }
-#hud:has(.buy:not(.hidden)) :is(.top, .slots, .place, .marks, .wait, .ann, .hint, .chat, .target, #crosshair) { visibility: hidden; } #hud:has(.buy:not(.hidden)) .hint:not(:empty) { visibility: visible; z-index: 5; bottom: 26px; font-weight: 700; color: #ff6a5c; }
+#hud:has(.buy:not(.hidden)) :is(.top, .slots, .place, .marks, .wait, .pause, .ann, .hint, .chat, .target, #crosshair) { visibility: hidden; } #hud:has(.buy:not(.hidden)) .hint:not(:empty) { visibility: visible; z-index: 5; bottom: 26px; font-weight: 700; color: #ff6a5c; }
 .cursor { position: absolute; left: 0; top: 0; z-index: 6; } .cursor svg { display: block; width: 20px; fill: #fff; stroke: #000; stroke-width: 1.5; }
 
 /* Windows and their parts */

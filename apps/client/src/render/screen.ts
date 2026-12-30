@@ -10,6 +10,8 @@ export class Screen {
   scale = 1;
   /** Samples per pixel along edges: 1, 2 or 4. */
   samples = 4;
+  /** Stretch a small picture softly, with one lookup for each pixel instead of nine. */
+  soft = false;
   private on = false;
   private rt: pc.RenderTarget | null = null;
   private readonly pass: pc.RenderPassShaderQuad;
@@ -71,7 +73,7 @@ export class Screen {
   private fit(): void {
     if (!this.rt) return;
     const { width, height } = this.device, w = Math.max(4, Math.round(width * this.scale)), h = Math.max(4, Math.round(height * this.scale));
-    this.pass.shader = this.shaders[w < width || h < height ? 1 : 0];
+    this.pass.shader = this.shaders[!this.soft && (w < width || h < height) ? 1 : 0];
     if (this.rt.width !== w || this.rt.height !== h) this.rt.resize(w, h);
   }
 }

@@ -40,8 +40,12 @@ export interface MatchInfo {
   phase: Phase;
   /** One side has nobody on it: people may walk about and shoot, but no round is played and the clock stands still. */
   waiting: boolean;
-  /** Hosted match: held in freeze time until a player who lost the connection is back. */
+  /** Hosted match: held in freeze time, by the host or until a player who lost the connection is back. */
   paused: boolean;
+  /** Who asked for the pause, also while it still waits for the next freeze time. Empty when it is for a lost player. */
+  pauseBy: string;
+  /** Match time at which play goes on without the lost players. 0 when there is no limit. */
+  pauseEnds: number;
   endsAt: number;
   buyUntil: number;
   round: number;

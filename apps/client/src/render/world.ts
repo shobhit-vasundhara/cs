@@ -7,7 +7,7 @@ import { LightGrid, setGridSun } from './light-grid.ts';
 import { Lightmap } from './lightmap.ts';
 import { buildMapEntity } from './map-mesh.ts';
 import { freeTexture, loadPbrMaterials, MATERIAL_SPECS } from './pbr-materials.ts';
-import { setLite } from './lite.ts';
+import { type Lite, setLite } from './lite.ts';
 import { freeProps, loadProps } from './props.ts';
 import { makeSun, setFog } from './scene-setup.ts';
 import { loadSky, makeSky, type Sky } from './sky.ts';
@@ -51,8 +51,8 @@ export class Worlds {
   layers: number[] = [pc.LAYERID_WORLD];
 
   /** Plain shading on every map, now and later. */
-  private lite = false;
-  setLite(on: boolean): void { this.lite = on; if (this.current) setLite(this.current.root, on); }
+  private lite: Lite = 0;
+  setLite(level: Lite): void { this.lite = level; if (this.current) setLite(this.current.root, level); }
 
   constructor(app: pc.AppBase, assets: string) { this.app = app; this.assets = assets; }
 

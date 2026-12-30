@@ -47,6 +47,11 @@ export class Hud {
       <div class="blind" data-e="blind"></div><div class="hurt" data-e="hurt"></div><div class="arrows" data-e="arrows"></div>
       <div class="scope hidden" data-e="scope"><b></b><b></b></div>
       <div class="marks" data-e="marks"></div>
+      <div class="pause hidden" data-e="pause"><section>
+        <ul data-e="pauseCT"></ul>
+        <div><h2><i></i>Match paused</h2><p class="score" data-e="pauseScore"></p><p class="why" data-e="pauseWhy"></p><b class="left" data-e="pauseLeft"></b><p class="how" data-e="pauseHow"></p></div>
+        <ul data-e="pauseT"></ul>
+      </section></div>
       <div class="top" data-e="top"></div>
       <canvas class="radar" width="256" height="256"></canvas><div class="place" data-e="place"></div>
       <div class="slots" data-e="slots"></div>
@@ -95,7 +100,7 @@ export class Hud {
 
   setMap(map: MapDef): void { this.map = map; this.radarBg = null; }
 
-  reset(): void { this.e.feed.innerHTML = ''; this.e.chat.innerHTML = ''; this.annUntil = 0; this.hurtUntil = 0; this.hitAt = -1; this.noticeUntil = 0; }
+  reset(): void { this.cls('pause', 'hidden', true); this.root.classList.remove('paused'); this.e.feed.innerHTML = ''; this.e.chat.innerHTML = ''; this.annUntil = 0; this.hurtUntil = 0; this.hitAt = -1; this.noticeUntil = 0; }
 
   setSpread(px: number): void {
     const g = Math.round((this.baseGap + px) * 2) / 2;
@@ -167,17 +172,29 @@ export class Hud {
     if (on) this.html('wait', `<b>Waiting for players</b><span>The match starts when both teams have a player.</span>${code ? `<span>Match code <kbd>${esc(code)}</kbd> · Esc, Invite Players</span>` : ''}`);
   }
   /** Hosted match: who is here and ready in the warm-up, and why the match is paused. */
-  setCup(m: MatchInfo, roster: RosterRow[], me: number, code: string): void {
-    this.cls('wait', 'hidden', !m.waiting && !m.paused);
-    if (m.paused) {
-      const away = roster.filter((r) => r.away).map((r) => esc(r.name)).join(', ');
-      this.html('wait', `<b>Match paused</b><span>${away ? `Waiting for ${away} to come back.` : 'The host asked for a pause and types /resume to go on.'}</span>`);
-      return;
-    }
+  setCup(m: MatchInfo, time: number, roster: RosterRow[], me: number, code: string): void {
+    this.setPause(m, time, roster, me);
+    const soon = !m.paused && !!m.pauseBy && m.phase !== 'over';
+    this.cls('wait', 'hidden', !m.waiting && !soon);
+    this.cls('wait', 'soon', soon);
+    if (soon) { this.html('wait', `<b>Pause after this round</b><span>${esc(m.pauseBy)} asked for it.</span>`); return; }
     if (!m.waiting) return;
     const on = roster.filter((r) => !r.spec), n = (t: TeamId) => on.filter((r) => r.team === t).length, self = roster.find((r) => r.id === me), host = roster.find((r) => r.host), both = n('T') > 0 && n('CT') > 0;
     this.html('wait', `<b>Warm-up</b><span>Terrorists ${n('T')} / ${RULES.teamSize} · Counter-Terrorists ${n('CT')} / ${RULES.teamSize} · Ready ${on.filter((r) => r.ready).length} / ${on.filter((r) => !r.host).length}</span>
       <span>${self?.host ? (both ? 'Press <kbd>P</kbd> to start the match. It need not be full.' : 'You can start when each side has a player.') : self && !self.spec ? (self.ready ? 'You are ready. Press <kbd>P</kbd> to undo.' : 'Press <kbd>P</kbd> when you are ready.') : ''}${self?.host || !host ? '' : ` ${esc(host.name)} starts the match.`}</span><span>Match code <kbd>${esc(code)}</kbd> · Esc, Invite Players</span>`);
+  }
+  /** The big sign across the screen while a hosted match stands still: why, for how long, who is there, and who can go on. */
+  private setPause(m: MatchInfo, time: number, roster: RosterRow[], me: number): void {
+    this.cls('pause', 'hidden', !m.paused);
+    this.root.classList.toggle('paused', m.paused);
+    if (!m.paused) return;
+    const on = roster.filter((r) => !r.spec), away = on.filter((r) => r.away), host = roster.find((r) => r.host);
+    const names = away.map((r) => `<b class="${r.team}">${esc(r.name)}</b>`), list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+    this.html('pauseScore', `<span class="CT">Counter-Terrorists <b>${m.scoreCT}</b></span><span class="T"><b>${m.scoreT}</b> Terrorists</span>`);
+    this.html('pauseWhy', `${m.pauseBy ? `Paused by <b>${esc(m.pauseBy)}</b>` : ''}${m.pauseBy && list ? '<br>' : ''}${list ? `${list} lost the connection` : ''}`);
+    this.text('pauseLeft', m.pauseEnds ? mmss(m.pauseEnds - time) : '');
+    this.html('pauseHow', m.pauseBy ? (host?.id === me ? 'Press <kbd>P</kbd> to go on' : `${host ? esc(host.name) : 'The host'} decides when to go on`) : 'Play goes on when they are back, or when the time is up');
+    for (const t of ['CT', 'T'] as const) this.html(`pause${t}`, on.filter((r) => r.team === t).map((r) => `<li class="${r.away ? 'away' : ''}"><i></i><span>${esc(r.name)}</span>${r.away ? '<small>away</small>' : ''}</li>`).join(''));
   }
   setPlace(s: string): void { this.text('place', s); }
   setHint(s: string): void { if (!this.noticeUntil) this.text('hint', s); }

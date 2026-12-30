@@ -74,7 +74,7 @@ Pistols, a submachine gun, rifles, the big sniper rifle and, of course, the knif
 | **1** to **5** or the wheel | Change weapon |
 | **Tab** | Scoreboard |
 | **Y** / **U** | Chat with everyone / with your team |
-| **P** | Ready, or start the match as its host |
+| **P** | Ready. As the host: start the match, or go on after a pause |
 
 You need a computer with a mouse and keyboard. Chrome works best. The first visit loads about 50 MB, later visits are much quicker.
 

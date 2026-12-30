@@ -4,7 +4,7 @@ import { RULES } from '@sandline/shared/game/rules.ts';
 import { DEFAULT_MAP, getMap, mapId, type MapId } from '@sandline/shared/map/index.ts';
 import { SettingsStore } from './settings/settings.ts';
 import { createDevice, isSoftware } from './render/device.ts';
-import { dropCopies, endCompression } from './render/textures.ts';
+import { dropCopies, endCompression, halfPictures } from './render/textures.ts';
 import { fxAtlas, loadFxAtlas } from './render/fx-textures.ts';
 import { setupLighting, canvasShare } from './render/scene-setup.ts';
 import { ViewModel } from './render/viewmodel.ts';
@@ -19,6 +19,8 @@ import { FpsCamera } from './camera/fps-camera.ts';
 import { Input } from './input/input.ts';
 import { ClientGame } from './game/client-game.ts';
 import { AudioEngine } from './audio/audio-engine.ts';
+import { isWeak, rememberWeak } from './perf/weak.ts';
+import type { Lite } from './render/lite.ts';
 import { chooseLook, Governor, measureFrame, measureScreen, type Look } from './perf/governor.ts';
 import { PerfMonitor } from './perf/perf-monitor.ts';
 import { PerfReport } from './perf/perf-report.ts';
@@ -55,6 +57,8 @@ function startOverWhenLost(device: pc.GraphicsDevice, log: GameLog): void {
   });
 }
 
+const STYLE = ['fine', 'plain', 'bare'];
+
 async function boot(): Promise<void> {
   const lobby = new Lobby(), log = new GameLog((text) => { if (lobby.online) lobby.send({ t: 'perf', text }); return lobby.online; }), crash = watchCrash();
   watchErrors(log);
@@ -85,6 +89,9 @@ async function boot(): Promise<void> {
   /** Seconds since the page was opened, at each step. */
   const steps: string[] = [], step = (what: string) => { steps.push(`${what} ${(performance.now() / 1000).toFixed(1)}`); };
   step('renderer');
+
+  const weak = isWeak(info.renderer);
+  if (weak) halfPictures();
 
   const app = new pc.AppBase(canvas);
   const opts = new pc.AppOptions();
@@ -236,7 +243,7 @@ async function boot(): Promise<void> {
     // Moving the window to another screen can change how many pixels it has.
     const share = canvasShare(app, s.quality);
     app.resizeCanvas();
-    post.apply(s.quality, share * s.resolutionScale * auto.scale, samples);
+    post.apply(s.quality, share * s.resolutionScale * auto.scale, samples, lite > 1);
     game.setDetail(auto.detail);
     const now = `sharpness ${Math.round(auto.scale * 100)}% detail ${3 - auto.detail}/3`;
     if (game.net && live() && now !== lastPace) log.add('adjust', `${now} (was ${lastPace})`);
@@ -246,7 +253,9 @@ async function boot(): Promise<void> {
    * Behind the loading screen: draw the map as fast as possible and see how long one picture takes. A weak graphics card
    * gets a cheaper picture from the first second on, instead of finding out in the first firefight.
    */
-  let plain = false, samples = 4;
+  let lite: Lite = weak ? 1 : 0, samples = weak ? 2 : 4;
+  worlds.setLite(lite);
+  fx.smokes.lite = weak;
   let tuning: Promise<void> | null = null, again = false;
   /** One measurement at a time: a slider that is being dragged asks for many, and the last one counts. */
   const tune = (): Promise<void> => {
@@ -254,18 +263,24 @@ async function boot(): Promise<void> {
     return (tuning ??= (async () => { try { while (again) { again = false; await measure(); } } finally { tuning = null; } })());
   };
   const measure = async () => {
-    const s = store.get(), before = plain, low = s.quality === 'low', pace = await measureScreen(app), budget = Math.max(3, Math.min(9, pace * 0.6));
+    const s = store.get(), before = lite, low = s.quality === 'low', pace = await measureScreen(app), budget = Math.max(3, Math.min(9, pace * 0.6));
     // Smooth edges come before fine shading: a small picture with hard edges crawls with every step.
-    const all: Look[] = [{ plain: false, samples: 4, least: 0.9 }, { plain: false, samples: 2, least: 0.85 }, { plain: true, samples: 2, least: 0.6 }, { plain: true, samples: 1, least: 0.5 }];
+    const all: Look[] = [{ lite: 0, samples: 4, least: 0.9 }, { lite: 0, samples: 2, least: 0.85 }, { lite: 1, samples: 2, least: 0.65 }, { lite: 1, samples: 1, least: 0.65 }, { lite: 2, samples: 1, least: 0.5 }];
     // WebGPU knows only one or four samples.
     if (info.type === 'webgpu') { all.splice(1, 1); all[1].samples = 4; }
-    const looks = low ? all.filter((l) => l.plain) : all;
-    const show = (look: Look, scale: number) => { plain = look.plain; samples = look.samples; worlds.setLite(plain); auto.reset(scale, 0, pace); };
-    const name = (l: Look) => `${l.plain ? 'plain' : 'fine'} ${l.samples}x`, tried: string[] = [];
-    const { look, scale } = s.autoScale ? await chooseLook(looks, budget, async (l, k) => { show(l, k); const ms = await measureFrame(app); tried.push(`${name(l)} ${k * 100}% ${ms.toFixed(1)} ms`); return ms; }) : { look: looks[0], scale: 1 };
+    const plain = all.filter((l) => l.lite), looks = low ? plain : all;
+    const show = (look: Look, scale: number) => { lite = look.lite; samples = look.samples; worlds.setLite(lite); fx.smokes.lite = lite > 0; auto.reset(scale, 0, pace); };
+    const name = (l: Look) => `${STYLE[l.lite]} ${l.samples}x`, tried: string[] = [];
+    let first = 0;
+    const time = async (l: Look, k: number) => { show(l, k); const ms = await measureFrame(app); first ||= ms; tried.push(`${name(l)} ${k * 100}% ${ms.toFixed(1)} ms`); return ms; };
+    let best = s.autoScale ? await chooseLook(weak ? plain : looks, budget, time) : { look: looks[0], scale: 1 };
+    // Taken for weak, but it has plenty of time left: see what else it can do.
+    if (weak && !low && s.autoScale && first < budget * 0.4) best = await chooseLook(looks, budget, time);
+    const { look, scale } = best;
+    if (!low && s.autoScale) rememberWeak(info.renderer, look.lite > 0);
     show(look, scale);
     log.add('look', `${name(look)} at ${Math.round(scale * 100)}% for ${worlds.current?.map.name}, ${info.device.width}x${info.device.height} ${s.quality}, screen ${Math.round(1000 / pace)} Hz, budget ${budget.toFixed(1)} ms | ${tried.join(', ') || 'not measured, the setting is off'}`);
-    if (plain !== before) await game.warmUp(() => {});
+    if (lite !== before) await game.warmUp(() => {});
     auto.reset(scale, 0, pace);
   };
   let lastVideo = '';
@@ -297,7 +312,7 @@ async function boot(): Promise<void> {
   };
   const about = () => {
     const g = info.device;
-    return `${worlds.current?.map.name} ${game.room ? 'offline' : `ping ${Math.round(game.net?.rtt ?? 0)}`} | ${info.type} ${info.renderer.slice(0, 90)} | ${g.width}x${g.height} dpr ${devicePixelRatio} ${store.get().quality} sharpness ${Math.round(auto.scale * 100)}% edges ${samples} detail ${3 - auto.detail}/3${plain ? ' plain' : ''} | ${memory()}`;
+    return `${worlds.current?.map.name} ${game.room ? 'offline' : `ping ${Math.round(game.net?.rtt ?? 0)}`} | ${info.type} ${info.renderer.slice(0, 90)} | ${g.width}x${g.height} dpr ${devicePixelRatio} ${store.get().quality} sharpness ${Math.round(auto.scale * 100)}% edges ${samples} detail ${3 - auto.detail}/3${lite ? ` ${STYLE[lite]}` : ''} | ${memory()}`;
   };
   /**
    * The page was opened with ?perftest: a short match between bots on the map in the address, or else the last one played,
@@ -325,6 +340,12 @@ async function boot(): Promise<void> {
   // Motion follows the display's own clock. The time at which a frame's script happens to run wanders by some
   // milliseconds, and moving the picture by that much more or less each frame shows as a fine stutter.
   const report = new PerfReport((text) => { log.add('play', text); crash.note(`in play, ${text}`); }), freezes = new FreezeWatch(log);
+  let told = false;
+  report.onSlow = () => {
+    if (told || document.hidden) return;
+    told = true;
+    hud.chat('', '', 'Your graphics card cannot keep up. Close other tabs, videos and programs, then restart the browser.', false);
+  };
   report.onFreeze = (now, ms, cpu) => freezes.froze(now, ms, cpu, `${worlds.current?.map.name} ${memory()}`);
   /** Browsers stop drawing while another window or tab covers the page, and loading waits for that too. */
   let covered = document.hidden;
@@ -350,7 +371,7 @@ async function boot(): Promise<void> {
     monitor.simMs = performance.now() - now;
     perf.update(now, () => {
       const n = game.net;
-      return n ? `pos ${n.core.move.pos.x.toFixed(0)} ${n.core.move.pos.y.toFixed(0)} ${n.core.move.pos.z.toFixed(0)}   net ${n.rtt.toFixed(0)} ms, ${n.corrections} corrections, ${(n.bytesIn / 1024).toFixed(0)} KB in   sharpness ${Math.round(auto.scale * 100)}%, detail ${3 - auto.detail}/3${plain ? ', plain shading' : ''}` : '';
+      return n ? `pos ${n.core.move.pos.x.toFixed(0)} ${n.core.move.pos.y.toFixed(0)} ${n.core.move.pos.z.toFixed(0)}   net ${n.rtt.toFixed(0)} ms, ${n.corrections} corrections, ${(n.bytesIn / 1024).toFixed(0)} KB in   sharpness ${Math.round(auto.scale * 100)}%, detail ${3 - auto.detail}/3${lite ? `, ${STYLE[lite]} shading` : ''}` : '';
     });
   });
   app.on('frameend', () => {

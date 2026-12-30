@@ -273,13 +273,20 @@ export class Room {
     this.notice(`${by.player.name} started the match. Sides are locked.`);
   }
 
+  private endPause(): void {
+    const m = this.sim.match;
+    this.held = m.paused = false;
+    m.pauseBy = ''; m.pauseEnds = 0;
+  }
+
   /** Hosted match: pause for lost players, return to warm-up after the result. */
   private stepCup(): void {
     const sim = this.sim, m = sim.match, on = sim.players.filter((p) => !p.spec);
     if (!this.live) return;
     if (m.phase === 'over') {
       if (sim.time + TICK_DT < m.endsAt) return;
-      this.live = this.held = false;
+      this.live = false;
+      this.endPause();
       sim.gate = true;
       for (const p of on) {
         p.ready = false;
@@ -296,6 +303,9 @@ export class Room {
       m.endsAt += TICK_DT;
       m.buyUntil += TICK_DT;
     }
+    // The clock and the time that is left run at the same pace, so this only changes when somebody leaves or comes back.
+    const left = hold && !this.held ? Math.max(0, ...gone.map((p) => this.seats.get(p)!.pause)) : 0, ends = left ? sim.time + left : 0;
+    if (Math.abs(ends - m.pauseEnds) > 0.5) { m.pauseEnds = ends; sim.matchVersion++; }
     if (hold === m.paused) return;
     m.paused = hold;
     if (!hold && m.phase === 'freeze') {
@@ -420,7 +430,7 @@ export class Room {
         if (cup && !this.live) { say('The match has not started. Type /start.'); return; }
         decide('Restart the match', () => {
           for (const s of this.seats.values()) s.pause = RULES.cupPause;
-          this.held = match.paused = false;
+          this.endPause();
           this.sim.restartMatch();
           this.lastRoster = '';
           this.notice('Match restarted.');
@@ -440,7 +450,8 @@ export class Room {
         return;
       case 'warmup':
         if (!this.live) { say('No match is running.'); return; }
-        this.live = this.held = match.paused = false;
+        this.live = false;
+        this.endPause();
         this.sim.gate = true;
         for (const q of this.sim.players.filter((x) => x.away)) { this.seats.delete(q); this.sim.removePlayer(q.id); }
         for (const q of this.sim.players) q.ready = false;
@@ -451,13 +462,18 @@ export class Room {
         return;
       case 'pause':
         if (!this.live) { say('Only a running match that you host can be paused.'); return; }
+        if (match.mode === 'tdm') { say('Only bomb defusal can be paused, between two rounds.'); return; }
         if (this.held) { say('The pause is set already. Type /resume to go on.'); return; }
         this.held = true;
+        match.pauseBy = p.name;
+        this.sim.matchVersion++;
         this.notice(match.phase === 'freeze' ? `${p.name} paused the match.` : `${p.name} asked for a pause. It begins in the next freeze time.`);
         return;
       case 'resume':
         if (!this.held) { say('The match is not paused by you.'); return; }
         this.held = false;
+        match.pauseBy = '';
+        this.sim.matchVersion++;
         this.notice(`${p.name} ended the pause.`);
         return;
       case 'move': {
