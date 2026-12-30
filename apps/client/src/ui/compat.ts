@@ -1,15 +1,11 @@
-/** The graphics card by name, where the browser tells. */
-export let cardName = '';
-
 /** Hard requirements. WebGPU is optional; WebGL 2 is the floor. */
 export function checkCompatibility(): string[] {
   const missing: string[] = [];
   const hasWebGpu = 'gpu' in navigator;
   let hasWebGl2 = false;
   try {
-    const gl = document.createElement('canvas').getContext('webgl2'), info = gl?.getExtension('WEBGL_debug_renderer_info');
+    const gl = document.createElement('canvas').getContext('webgl2');
     hasWebGl2 = !!gl;
-    if (gl && info) cardName = String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
     gl?.getExtension('WEBGL_lose_context')?.loseContext();
   } catch {
     hasWebGl2 = false;

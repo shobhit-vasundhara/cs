@@ -82,7 +82,9 @@ test('hosted match: deathmatch works the same way', () => {
   run(1);
   assert.ok(room.sim.players.length === 2 && room.sim.players.every((p) => p.alive));
   run(RULES.tdmTime);
-  assert.equal(results.length, 1);
+  assert.equal(results.length, 0, 'level: the next kill wins');
+  run(RULES.tdmExtra);
+  assert.deepEqual(results.map((r) => r.winner), ['']);
   run(RULES.matchEnd);
   assert.deepEqual([room.playing, m.waiting], [false, true]);
 });
@@ -174,14 +176,28 @@ test('hosted match: when everybody is cut off the score survives', () => {
   assert.deepEqual([m.scoreCT, m.scoreT, m.paused, room.sim.players.length], [1, 0, false, 10]);
 });
 
+test('hosted match: overtime ends when a side is two rounds ahead, others end at eight', () => {
+  const { m, results, run, room, start } = cup();
+  start();
+  const lead = (T: number, CT: number, round: number) => { Object.assign(m, { scoreT: T, scoreCT: CT, round }); };
+  lead(7, 6, 14);
+  run(RULES.freeze + RULES.round + RULES.roundEnd + 2);
+  // 7 to 7: switched for overtime, with money for everything.
+  assert.deepEqual([m.scoreT, m.scoreCT, m.round, m.phase, results.length], [7, 7, 15, 'freeze', 0]);
+  assert.ok(room.sim.players.every((p) => p.money === RULES.overtimeMoney));
+  lead(7, 8, 16);
+  run(RULES.freeze + RULES.round + RULES.roundEnd + 2);
+  assert.deepEqual(results.map((r) => [r.score, r.winner]), [[{ T: 7, CT: 9 }, 'CT']]);
+});
+
 test('hosted match: a whole match with half time gives one result and returns to warm-up', () => {
   const { room, m, results, run, named, start } = cup();
   start();
-  // Nobody moves, so the defenders win every round: 7 to 0, sides switch, 7 to 8.
-  for (let i = 0; i < 2200 && !results.length; i++) run(1);
+  // Nobody moves, so the defenders win every round: 7 to 0, sides switch, 7 to 7. In overtime they switch every round, so
+  // nobody gets two ahead, and after three pairs of rounds the next one decides.
+  for (let i = 0; i < 2900 && !results.length; i++) run(1);
   assert.equal(results.length, 1);
-  assert.deepEqual([results[0].score, results[0].winner, m.round], [{ T: 7, CT: 8 }, 'CT', 15]);
-  assert.equal(results[0].players.find((p) => p.name === 'P0')!.team, 'CT', 'sides were switched');
+  assert.deepEqual([results[0].score, results[0].winner, m.round], [{ T: 10, CT: 11 }, 'CT', 21]);
   assert.equal(results[0].players.length, 10);
   run(RULES.matchEnd + 1);
   assert.deepEqual([room.playing, m.waiting, m.scoreT, m.scoreCT, named('P0').ready], [false, true, 0, 0, false]);

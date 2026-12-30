@@ -1,8 +1,9 @@
 import * as pc from 'playcanvas';
 import { METALS } from '@sandline/shared/physics/brush.ts';
-import { SMOKE_RADIUS, SMOKE_TIME } from '@sandline/shared/game/sim.ts';
 import { SHEET, TILE, fxAtlas, fxMaterial } from './fx-textures.ts';
 import { QuadBatch } from './quad-batch.ts';
+import { BodyShadows } from './shadows.ts';
+import { type SmokePlace, Smokes } from './smoke.ts';
 
 interface P3 { x: number; y: number; z: number }
 type RGB = readonly [number, number, number];
@@ -24,7 +25,6 @@ interface Particle {
 }
 interface Quad { d: number; x: number; y: number; z: number; c: number; n: number; tile: number; r: number; g: number; b: number; a: number }
 interface Tracer { x: number; y: number; z: number; dx: number; dy: number; dz: number; len: number; at: number }
-interface SmokeCloud { x: number; y: number; z: number; age: number; blobs: { x: number; y: number; z: number; s: number; r: number; k: number; tile: number }[] }
 
 const REST: Omit<Particle, 'x' | 'y' | 'z' | 'rot'> = { vx: 0, vy: 0, vz: 0, t: 0, life: 0.5, s0: 4, s1: 8, tile: TILE.puff, r: 1, g: 1, b: 1, a: 1, spin: 0, grav: 0, drag: 2, add: false, streak: false, floor: -1e9, film: 0 };
 const MAX = 1400, MAX_DECALS = 320;
@@ -38,7 +38,8 @@ export class Effects {
   private readonly decals: QuadBatch;
   private readonly parts: Particle[] = [];
   private readonly tracers: Tracer[] = [];
-  private readonly smokes: SmokeCloud[] = [];
+  readonly smokes: Smokes;
+  readonly shadows: BodyShadows;
   private readonly marks: number[][] = [];
   private markNext = 0;
   private marksDirty = false;
@@ -52,6 +53,8 @@ export class Effects {
 
   constructor(app: pc.AppBase, camera: pc.Entity) {
     this.camera = camera;
+    this.smokes = new Smokes(app, camera);
+    this.shadows = new BodyShadows(app);
     const dm = new pc.StandardMaterial(), tex = fxAtlas(app.graphicsDevice);
     dm.diffuseMap = dm.opacityMap = tex;
     dm.diffuseVertexColor = dm.opacityVertexColor = true;
@@ -63,7 +66,7 @@ export class Effects {
     dm.depthBias = dm.slopeDepthBias = -2;
     dm.update();
     this.decals = new QuadBatch(app, 'fx-decals', MAX_DECALS, dm, 200);
-    this.alpha = new QuadBatch(app, 'fx-alpha', 2600, fxMaterial(app.graphicsDevice, false), 120);
+    this.alpha = new QuadBatch(app, 'fx-alpha', 1500, fxMaterial(app.graphicsDevice, false), 120);
     this.add = new QuadBatch(app, 'fx-add', 600, fxMaterial(app.graphicsDevice, true), 100);
     for (let i = 0; i < 4; i++) {
       const e = new pc.Entity('fx-light');
@@ -75,11 +78,12 @@ export class Effects {
   }
 
   /** Soft round shadow under a soldier, for this frame only. It lies along the ground, `n` being the way that faces. */
-  blob(x: number, y: number, z: number, n: P3): void { this.blobs.push(x + n.x, y + n.y, z + n.z, n.x, n.y, n.z); }
+  blob(x: number, y: number, z: number, n: P3, k = 1): void { this.blobs.push(x + n.x, y + n.y, z + n.z, n.x, n.y, n.z, k); }
 
   clear(): void {
     for (const p of this.parts) this.spare.push(p);
-    this.parts.length = this.tracers.length = this.smokes.length = this.marks.length = 0;
+    this.parts.length = this.tracers.length = this.marks.length = 0;
+    this.smokes.clear();
     this.markNext = 0;
     this.marksDirty = true;
   }
@@ -90,7 +94,7 @@ export class Effects {
     this.parts.push(Object.assign(this.spare.pop() ?? ({} as Particle), REST, { rot: Math.random() * 6.28 }, o));
   }
   private readonly spare: Particle[] = [];
-  /** Share of the particles that are only decoration, 0.3 to 1. Smoke grenades always cover the same. */
+  /** Share of the particles that are only decoration, 0.3 to 1. */
   detail = 1;
   private some(n: number): number { return Math.max(1, Math.round(n * this.detail)); }
 
@@ -118,7 +122,8 @@ export class Effects {
   private readonly sunny: [number, number, number] = [1.6, 1.6, 1.5];
   private readonly shady: [number, number, number] = [0.5, 0.5, 0.5];
   /** The light of the map, so that dust and smoke are as bright as the walls around them. */
-  setLight(color: readonly [number, number, number], power: number, fill: number): void {
+  setLight(color: readonly [number, number, number], power: number, fill: number, place: SmokePlace): void {
+    this.smokes.place = place;
     for (let i = 0; i < 3; i++) { this.shady[i] = 0.3 + 0.17 * fill; this.sunny[i] = this.shady[i] + color[i] * power * 0.42; }
   }
 
@@ -205,24 +210,6 @@ export class Effects {
     for (let i = 0; i < 8; i++) this.p({ ...pos, vx: (Math.random() - 0.5) * 90, vy: Math.random() * 50, vz: (Math.random() - 0.5) * 90, life: 1.6, s0: 8, s1: 34, tile: TILE.wisp, r: 0.7, g: 0.7, b: 0.7, a: 0.4 });
   }
 
-  /** `age` > 0 when joining a match with smoke already out. */
-  smoke(pos: P3, age = 0): void {
-    // Fewer but larger puffs on a slow machine, which hide just as much.
-    const few = 0.45 + 0.55 * this.detail, wide = 1 / Math.sqrt(few);
-    const blobs = Array.from({ length: Math.round(95 * few) }, () => {
-      const a = Math.random() * 6.283, u = Math.random() * 2 - 1, r = Math.cbrt(Math.random()) * SMOKE_RADIUS * 0.82, h = Math.sqrt(1 - u * u);
-      return { x: Math.cos(a) * h * r, y: Math.max(-34, u * r * 0.72), z: Math.sin(a) * h * r, s: (46 + Math.random() * 26) * wide, r: (Math.random() - 0.5) * 1.2, k: 0.5 + Math.random() * 0.16, tile: SHEET.smoke[0] + Math.floor(Math.random() * 4) };
-    });
-    this.smokes.push({ x: pos.x, y: pos.y, z: pos.z, age, blobs });
-  }
-
-  /** 0..1: how deep the eye is inside smoke. */
-  smokeAt(p: P3): number {
-    let m = 0;
-    for (const s of this.smokes) m = Math.max(m, Math.min(1, (SMOKE_RADIUS * 0.95 * grow(s.age) - Math.hypot(p.x - s.x, (p.y - s.y) * 1.25, p.z - s.z)) / 45) * fade(s.age));
-    return Math.max(0, m);
-  }
-
   private later(d: number, x: number, y: number, z: number, c: number, n: number, tile: number, r: number, g: number, b: number, a: number): void {
     const i = this.order.length, q = (this.quads[i] ??= { d: 0, x: 0, y: 0, z: 0, c: 0, n: 0, tile: 0, r: 0, g: 0, b: 0, a: 0 });
     q.d = d; q.x = x; q.y = y; q.z = z; q.c = c; q.n = n; q.tile = tile; q.r = r; q.g = g; q.b = b; q.a = a;
@@ -237,6 +224,9 @@ export class Effects {
       if (l.t > l.life) l.e.enabled = false;
       else l.e.light!.intensity = l.power * (1 - l.t / l.life);
     }
+    this.smokes.update(dt);
+    // Particles are drawn after the smoke, so those behind it are dimmed here.
+    const veil = this.smokes.any ? (x: number, y: number, z: number) => this.smokes.through(cp, { x, y, z }) : null;
     this.alpha.begin();
     this.add.begin();
     this.order.length = 0;
@@ -250,7 +240,8 @@ export class Effects {
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
       if (p.y < p.floor + 0.3 && p.vy < 0) { p.y = p.floor + 0.3; p.vy *= -0.32; p.vx *= 0.5; p.vz *= 0.5; p.spin *= 0.3; }
       p.rot += p.spin * dt;
-      const k = p.t / p.life, s = p.s0 + (p.s1 - p.s0) * (1 - (1 - k) ** 2), a = p.a * (k < 0.7 && p.grav > 100 ? 1 : (1 - k) * Math.min(1, 1.35 - k * 0.35));
+      const k = p.t / p.life, s = p.s0 + (p.s1 - p.s0) * (1 - (1 - k) ** 2), a = p.a * (k < 0.7 && p.grav > 100 ? 1 : (1 - k) * Math.min(1, 1.35 - k * 0.35)) * (veil ? veil(p.x, p.y, p.z) : 1);
+      if (a < 0.004) continue;
       const b = p.add ? this.add : this.alpha;
       if (p.streak) {
         const v = Math.hypot(p.vx, p.vy, p.vz) || 1, len = s * 2 + v * 0.012;
@@ -262,24 +253,12 @@ export class Effects {
       else this.later((p.x - cp.x) ** 2 + (p.y - cp.y) ** 2 + (p.z - cp.z) ** 2, p.x, p.y, p.z, c, n, tile, p.r, p.g, p.b, a);
     }
 
-    for (let i = this.smokes.length - 1; i >= 0; i--) {
-      const s = this.smokes[i];
-      s.age += dt;
-      if (s.age > SMOKE_TIME + 1.5) { this.smokes.splice(i, 1); continue; }
-      const g = grow(s.age), f = fade(s.age);
-      for (const o of s.blobs) {
-        const x = s.x + o.x * g, y = s.y + o.y * g + Math.sin(s.age * 0.5 + o.r) * 3, z = s.z + o.z * g, sz = o.s * (0.35 + 0.65 * g) * 1.3, r = o.r + Math.sin(s.age * 0.25 + o.x) * 0.2;
-        const c = Math.cos(r) * sz, n = Math.sin(r) * sz, d = (x - cp.x) ** 2 + (y - cp.y) ** 2 + (z - cp.z) ** 2;
-        // Lit from above: lower puffs are darker.
-        const sh = o.k * (0.86 + 0.24 * Math.min(1, Math.max(-1, o.y / 70)));
-        this.later(d, x, y, z, c, n, o.tile, sh, sh * 0.985, sh * 0.96, f * 0.97);
-      }
-    }
-    for (let i = 0; i < this.blobs.length; i += 6) {
-      const [x, y, z, nx, ny, nz] = this.blobs.slice(i, i + 6);
-      this.alpha.add(x, y, z, 19, (-19 * nx) / ny, 0, 0, (-19 * nz) / ny, 19, TILE.puff, 0.03, 0.025, 0.02, 0.5);
+    for (let i = 0; i < this.blobs.length; i += 7) {
+      const [x, y, z, nx, ny, nz, k] = this.blobs.slice(i, i + 7);
+      this.alpha.add(x, y, z, 19, (-19 * nx) / ny, 0, 0, (-19 * nz) / ny, 19, TILE.puff, 0.03, 0.025, 0.02, 0.5 * k * (veil ? veil(x, y, z) : 1));
     }
     this.blobs.length = 0;
+    this.shadows.flush();
     this.order.sort((a, b) => b.d - a.d);
     for (const q of this.order) this.alpha.add(q.x, q.y, q.z, R.x * q.c + U.x * q.n, R.y * q.c + U.y * q.n, R.z * q.c + U.z * q.n, U.x * q.c - R.x * q.n, U.y * q.c - R.y * q.n, U.z * q.c - R.z * q.n, q.tile, q.r, q.g, q.b, q.a);
 
@@ -289,7 +268,7 @@ export class Effects {
       const tail = t.at - 260, head = Math.min(t.at, t.len);
       if (tail > t.len) { this.tracers.splice(i, 1); continue; }
       const mid = (Math.max(tail, 0) + head) / 2, half = (head - Math.max(tail, 0)) / 2;
-      if (half > 1) this.ribbon(this.add, t.x + t.dx * mid, t.y + t.dy * mid, t.z + t.dz * mid, t.dx, t.dy, t.dz, half, 1.3, TILE.tracer, 6, 4, 1.7, 0.9, cp);
+      if (half > 1) this.ribbon(this.add, t.x + t.dx * mid, t.y + t.dy * mid, t.z + t.dz * mid, t.dx, t.dy, t.dz, half, 1.3, TILE.tracer, 6, 4, 1.7, 0.9 * (veil ? veil(t.x + t.dx * mid, t.y + t.dy * mid, t.z + t.dz * mid) : 1), cp);
     }
     this.alpha.end();
     this.add.end();
@@ -309,6 +288,3 @@ export class Effects {
     b.add(x, y, z, dx * len, dy * len, dz * len, sx, sy, sz, tile, r, g, bl, a);
   }
 }
-
-const grow = (age: number) => 1 - Math.exp(-age * 2.6);
-const fade = (age: number) => Math.min(1, Math.max(0, (SMOKE_TIME + 1.2 - age) / 2.5));

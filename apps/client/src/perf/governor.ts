@@ -12,8 +12,6 @@ const WINDOW = 500, SETTLE = 200;
 export class Governor {
   scale = 1;
   detail = 0;
-  /** Best that the start-up measurement allows. */
-  private top = 1;
   /** Time between two pictures of the screen, ms. */
   private period = 1000 / 60;
   private readonly apply: () => void;
@@ -33,7 +31,7 @@ export class Governor {
 
   /** Start over from what the measurement at start-up found. */
   reset(scale = 1, detail = 0, period = 1000 / 60): void {
-    this.scale = this.top = scale; this.detail = detail;
+    this.scale = scale; this.detail = detail;
     this.period = period; this.patience = 20000;
     this.trial = this.raised = null;
     this.blocked.scale = this.blocked.detail = 0;
@@ -101,14 +99,34 @@ export class Governor {
 
   private maybeRaise(now: number, calm: boolean): void {
     if (this.goodSince < 0) this.goodSince = now;
-    if (!calm || now - this.goodSince < this.patience || (this.scale >= this.top && !this.detail)) return;
+    if (!calm || now - this.goodSince < this.patience || (this.scale >= 1 && !this.detail)) return;
     this.raised = { scale: this.scale, detail: this.detail, at: now };
-    if (this.scale < this.top) this.scale = Math.min(this.top, this.scale + 0.1); else this.detail--;
+    if (this.scale < 1) this.scale = Math.min(1, this.scale + 0.1); else this.detail--;
     this.goodSince = -1;
     this.set(now);
   }
 
   private set(now: number): void { this.wait = now + SETTLE; this.apply(); }
+}
+
+/** A way to draw the game, and the least share of the pixels per side that it is still worth having for. */
+export interface Look { plain: boolean; samples: number; least: number }
+
+/** The best look that this computer can draw within `budget` ms, and with how many of its pixels. `looks`: best first. */
+export async function chooseLook(looks: Look[], budget: number, measure: (look: Look, scale: number) => Promise<number>): Promise<{ look: Look; scale: number }> {
+  for (const look of looks) {
+    const whole = await measure(look, 1);
+    if (whole <= budget) return { look, scale: 1 };
+    // Far too slow for this look with any number of its pixels, and times that long say little about what a pixel costs.
+    if (whole > budget * 4) continue;
+    // With half the width and height a quarter of the pixels is left. What does not get faster with that is the work of
+    // the processor, or another program that keeps the computer busy: a blurry picture would not help against it.
+    const pixels = Math.max(0.01, (whole - await measure(look, 0.5)) * 4 / 3), room = Math.max(budget * 0.4, budget - (whole - pixels));
+    const scale = Math.min(1, Math.floor(Math.sqrt(room / pixels) * 20) / 20);
+    if (scale >= look.least) return { look, scale };
+  }
+  const look = looks[looks.length - 1];
+  return { look, scale: look.least };
 }
 
 /**
@@ -149,11 +167,13 @@ export async function measureFrame(app: pc.AppBase): Promise<number> {
   let best = Infinity;
   const from = performance.now();
   // The fastest of a few rounds: anything else the computer does only ever adds time.
-  for (let round = 0; round < 5 && (round < 2 || performance.now() - from < 250); round++) {
-    const at = performance.now();
+  for (let round = 0; round < 5 && (round < (best > 60 ? 1 : 2) || performance.now() - from < 250); round++) {
+    // Slow pictures need no average, and the loading screen should not wait for it.
+    const at = performance.now(), n = best > 30 && round ? 1 : 4;
     // One at a time: a picture that is drawn over at once may never be drawn at all.
-    for (let i = 0; i < 4; i++) { app.render(); await finish(); }
-    best = Math.min(best, (performance.now() - at) / 4);
+    let i = 0;
+    do { app.render(); await finish(); } while (++i < n && performance.now() - at < 120);
+    best = Math.min(best, (performance.now() - at) / i);
   }
   return best;
 }

@@ -212,6 +212,8 @@ const addGlsl = (dir: string, col: string) => `
 void addLightMap(vec3 lightmap, vec3 dir, vec3 worldNormal, vec3 viewDir, vec3 reflectionDir, float gloss, vec3 specularity, vec3 vertexNormal, mat3 tbn) {
 	const vec3 sunDir = vec3(${dir});
 	vec3 sun = vec3(${col}) * dSunSeen * max(dot(worldNormal, sunDir), 0.0);
+	// Most light in the shade comes from above: it catches the upper side of each bump.
+	lightmap *= clamp(1.0 + 0.8 * (worldNormal.y - vertexNormal.y), 0.55, 1.35);
 	#ifdef LIT_AO
 		dDiffuseLight += lightmap * litArgs_ao + sun;
 		litArgs_ao *= clamp(dot(lightmap, vec3(0.55)), 0.0, 1.0);
@@ -225,9 +227,10 @@ void addLightMap(vec3 lightmap, vec3 dir, vec3 worldNormal, vec3 viewDir, vec3 r
 }
 `;
 const addWgsl = (dir: string, col: string) => `
-fn addLightMap(lightmap: vec3f, dir: vec3f, worldNormal: vec3f, viewDir: vec3f, reflectionDir: vec3f, gloss: f32, specularity: vec3f, vertexNormal: vec3f, tbn: mat3x3f) {
+fn addLightMap(baked: vec3f, dir: vec3f, worldNormal: vec3f, viewDir: vec3f, reflectionDir: vec3f, gloss: f32, specularity: vec3f, vertexNormal: vec3f, tbn: mat3x3f) {
 	let sunDir = vec3f(${dir});
 	let sun = vec3f(${col}) * dSunSeen * max(dot(worldNormal, sunDir), 0.0);
+	let lightmap = baked * clamp(1.0 + 0.8 * (worldNormal.y - vertexNormal.y), 0.55, 1.35);
 	#ifdef LIT_AO
 		dDiffuseLight = dDiffuseLight + lightmap * litArgs_ao + sun;
 		litArgs_ao = litArgs_ao * clamp(dot(lightmap, vec3f(0.55)), 0.0, 1.0);

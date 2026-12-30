@@ -1,6 +1,6 @@
 # Known limitations
 
-Updated 2026-12-28, after the new map, buy screen and spectating.
+Updated 2026-12-30, after the new light, shadows, smoke, ragdolls and overtime.
 
 ## Online play
 - **No visibility culling.** Every client receives every player's position, so a modified client could show enemies through walls. The server does check movement, fire rate, ammo, hits and money itself.
@@ -14,20 +14,20 @@ Updated 2026-12-28, after the new map, buy screen and spectating.
 - Tested with two browsers and about 85 ms round trip, and with simulated jitter in unit tests. Eight hosted matches at once (80 simulated players on one machine, 40 s) ran without a lost connection, with 99 % of snapshots at most 45 ms apart, at about 6 % of one core and 12 KB/s for each player. Not yet tested with ten people on real connections.
 
 ## Gameplay against CS
-- Not implemented: ladders, water, molotovs, weapon skins, friendly fire, voice, overtime (a drawn match ends as a draw).
-- Bots hold sites, attack as a group, plant, defuse and throw HE and flash grenades. They do not use smoke tactically or save weapons on purpose.
-- Bot against bot, terrorists win about 59 % of rounds (240 rounds, normal skill).
+- Not implemented: ladders, water, molotovs, weapon skins, friendly fire, voice. Overtime exists only in hosted matches; elsewhere the round after 7:7 decides.
+- Bots hold sites, attack as a group, plant, defuse and throw HE and flash grenades. They smoke the bomb site when it is in view, but know no other smoke spots, and do not save weapons on purpose.
+- Bot against bot, terrorists won about 59 % of rounds (240 rounds, normal skill). This was measured before bots used smoke.
 
 ## Art and sound
 - Hitboxes are fixed boxes, not the animated limbs. An arm or leg in mid-stride can stick out of its box.
-- Deaths use one animation. There is no ragdoll.
+- Bodies fall as ragdolls, computed by each client for itself, so two players can see the same body lie differently.
 - Sounds are synthesized. Recorded samples would be better.
-- Light on the map is baked ahead of time (12 units per texel). Characters are fully lit or fully shaded, and cast only a round blob shadow.
+- Light on the map is baked ahead of time (12 units per texel). Players and guns take their light from a baked grid of points. Players cast a shadow made of simple rods, only on the ground under them: it does not climb walls or crates. Props that move cast none.
 
 ## Browser
 - Ctrl+W and similar shortcuts cannot be blocked outside fullscreen. The page asks before closing if crouch is held; V also crouches.
 - The binds follow CS 1.6. The buy screen shows only weapons the game has. Not implemented: spray logo (T), night vision (N), voice (K), command menu (H). The flashlight is only visible to its owner.
-- The game adapts to the computer, but cannot promise a frame rate. While a map loads it measures the screen and the graphics card, and picks the resolution and plain or full shading. In play it lowers resolution (down to half per side) or effects when frames come late. Below that floor, frames are still lost. Turning off "Keep the frame rate steady" in the settings disables all of this except the plain shading of Low quality.
+- The game adapts to the computer, but cannot promise a frame rate. While a map loads it measures the screen and the graphics card, and picks the resolution, the edge smoothing and plain or full shading. In play it lowers resolution (down to half per side) or effects when frames come late. Below that floor, frames are still lost. Turning off "Keep the frame rate steady" in the settings disables all of this except the plain shading of Low quality.
 - WebGPU is used where the browser has it, WebGL 2 otherwise. A browser with neither cannot run the game. Only Chrome on macOS has been tested.
 - Raw mouse input is Chromium only and needs HTTPS or localhost. Other browsers use the system's mouse acceleration.
 - After Esc, Chrome refuses to lock the pointer again for about one second.

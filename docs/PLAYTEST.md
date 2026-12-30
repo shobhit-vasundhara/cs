@@ -43,6 +43,9 @@ Run `npm run host`. Open the game in two browsers, enter a name in each, and cli
 - [ ] While dead: Mouse 1 and 2 switch player, Space switches the view; the online free camera opens only when no teammate is alive.
 - [ ] Buy screen: click buys, right click sells for the full price, a used item cannot be sold.
 - [ ] After death the camera shows the killer, then a teammate; click changes teammate.
+- [ ] Someone who is shot flinches away from the shot. A body falls with the shot and lies on the ground, not in it.
+- [ ] Players have a shadow under them, also in the shade. Feet do not slide when someone turns on the spot.
+- [ ] Hosted match at 7:7: "Overtime" appears, sides switch every round, and two rounds ahead wins.
 - [ ] Teams switch at half time and the score follows. The match ends at 8 rounds and restarts.
 - [ ] Y and U open chat. Esc opens the menu: change team, invite, disconnect.
 - [ ] Decline an invite with K: the sender reads it, the button says Invite again, and the next invite arrives at once.

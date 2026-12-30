@@ -1,6 +1,6 @@
 import * as pc from 'playcanvas';
 import { compressModel } from './textures.ts';
-import { setSunlit } from './lightmap.ts';
+import { gridLit, type LightGrid, Lit } from './light-grid.ts';
 import { PROP_UNITS_PER_M, type PropModel, type PropPlacement } from '@sandline/shared/map/props.ts';
 
 const modelUrl = (base: string, id: PropModel) => `${base}/models/${id}/${id}.gltf`;
@@ -10,7 +10,7 @@ const modelUrl = (base: string, id: PropModel) => `${base}/models/${id}/${id}.gl
  * collision come from the shared map; the model is centred on its own
  * bounding box so it sits exactly on its collision box.
  */
-export async function loadProps(app: pc.AppBase, base: string, props: PropPlacement[], sunAt: (x: number, y: number, z: number) => boolean): Promise<pc.Entity> {
+export async function loadProps(app: pc.AppBase, base: string, props: PropPlacement[], grid: LightGrid, sunAt: (x: number, y: number, z: number) => boolean): Promise<pc.Entity> {
   const root = new pc.Entity('props');
   const models = [...new Set(props.map((p) => p.model))];
   const containers = new Map<PropModel, pc.Asset>();
@@ -18,6 +18,7 @@ export async function loadProps(app: pc.AppBase, base: string, props: PropPlacem
     app.assets.loadFromUrl(modelUrl(base, id), 'container', (err, asset) => {
       if (err || !asset) { console.warn('[props] failed to load', id, err); return resolve(); }
       containers.set(id, asset);
+      for (const a of (asset.resource as unknown as { materials: pc.Asset[] }).materials) gridLit(app.graphicsDevice, a.resource as pc.StandardMaterial);
       void compressModel(app.graphicsDevice, asset.resource as pc.ContainerResource).finally(resolve);
     });
   })));
@@ -41,7 +42,9 @@ export async function loadProps(app: pc.AppBase, base: string, props: PropPlacem
       const c = aabb.center, he = aabb.halfExtents;
       holder.setLocalPosition(-c.x, -(c.y - he.y), -c.z);
     }
-    if (!sunAt(p.x, p.y + 40, p.z)) setSunlit(inst.findComponents('render') as pc.RenderComponent[], false);
+    const lit = new Lit();
+    lit.bind(inst);
+    lit.follow(grid, p.x, p.y + 40, p.z, sunAt(p.x, p.y + 40, p.z), 1);
     pivot.setLocalPosition(p.x, p.y, p.z);
     pivot.setLocalEulerAngles(0, p.yaw, 0);
   }

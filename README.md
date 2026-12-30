@@ -26,6 +26,7 @@ In the menu:
 2. Players pick their side, up to five on each, and can press **P** to show that they are ready. The creator presses **P** to start, whenever they like: each side needs one player, not five. If the creator is gone, whoever has been there longest can start. Before that, everyone can walk about and shoot.
 3. Sides are locked until the end. A player who loses the connection keeps the seat, money and score, and the page returns to the match by itself; it also works by joining again with the code in the same browser. The next round waits for them, up to 3 minutes for each player in a match, then goes on without them. Nobody else can take the seat. Latecomers can still join while a side has a free place.
 4. The result appears on screen, in the server log and as a line in `results.jsonl` (set `RESULTS` to another path). After that the creator can press P for another match. There is no bracket: pair the winners yourself.
+5. At 7:7 a hosted bomb match goes into overtime: sides switch every round, everyone starts each round with $10000, and two rounds ahead wins. After six extra rounds the next one decides. Team deathmatch that is level when the time runs out goes on for up to a minute, and the next kill wins.
 
 Do not restart the server during a match: running matches are lost.
 
@@ -77,7 +78,7 @@ npm run dev         # game server on 5290 and client on http://localhost:5288
 npm test            # simulation, netcode and server tests
 npm run typecheck
 npm run build
-npm run bake        # light on the maps; run it after changing a map, its dressing or the sun (one map: npm run bake -- de_foundry)
+npm run bake        # light on the maps; run it after changing a map, its dressing or the sun (one map: npm run bake -- de_foundry; add --grid to redo only the light on players and guns)
 ```
 
 - `packages/shared`: simulation, rules, bots and netcode. No browser or engine imports; the server, the client and offline play all run it.

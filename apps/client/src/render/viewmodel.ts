@@ -1,5 +1,6 @@
 import * as pc from 'playcanvas';
-import { pinUnlit, setSunlit } from './lightmap.ts';
+import { gridLit, type LightGrid, Lit } from './light-grid.ts';
+import { pinUnlit } from './lightmap.ts';
 import { WEAPONS, type WeaponId } from '@sandline/shared/weapons/defs.ts';
 import { angleOf, between } from './ik.ts';
 import { type ArmKey, AWAY, DRAWS, KNIFE_DRAW, KNIFE_FROM, SLASH_L, SLASH_R, STAB, STREAK, THROWS, play, track } from './viewmodel-anim.ts';
@@ -136,6 +137,7 @@ export class ViewModel {
   private readonly left: Arm;
   private readonly right: Arm;
   private readonly light = new pc.Entity('vm-light');
+  private readonly lit = new Lit();
   private readonly casings: { e: pc.Entity; vel: pc.Vec3; spin: pc.Vec3; life: number }[] = [];
   private casing = 0;
   private cur: WeaponModel | null = null;
@@ -203,7 +205,7 @@ export class ViewModel {
       m.glossMap = null;
       m.metalnessMap = null;
       m.metalness = 0;
-      m.update();
+      gridLit(app.graphicsDevice, m);
     }
     return new ViewModel(app, camera, lib, arms, hands, { T, CT });
   }
@@ -248,7 +250,7 @@ export class ViewModel {
 
     this.fire = new QuadBatch(app, 'vm-flash', 64, fxMaterial(app.graphicsDevice, true), 200, L);
     this.camera = camera;
-    this.light.addComponent('light', { type: 'omni', color: new pc.Color(1, 0.7, 0.4), intensity: 1.8, range: 380, castShadows: false, affectDynamic: true, affectLightmapped: false, layers: [this.layer.id] });
+    this.light.addComponent('light', { type: 'omni', color: new pc.Color(1, 0.7, 0.4), intensity: 1.8, range: 380, castShadows: false, affectDynamic: true, affectLightmapped: true, layers: [this.layer.id] });
     this.light.setLocalPosition(1, -0.6, -8);
     this.light.enabled = false;
     camera.addChild(this.light);
@@ -258,7 +260,7 @@ export class ViewModel {
     brass.useMetalness = true;
     brass.metalness = 1;
     brass.gloss = 0.75;
-    brass.update();
+    gridLit(app.graphicsDevice, brass);
     for (let i = 0; i < 12; i++) {
       const e = new pc.Entity('casing');
       e.addComponent('render', { type: 'cylinder', material: brass, castShadows: false, layers: L });
@@ -266,11 +268,10 @@ export class ViewModel {
       this.space.addChild(e);
       this.casings.push({ e, vel: new pc.Vec3(), spin: new pc.Vec3(), life: 0 });
     }
+    this.lit.bind(this.space);
   }
 
   get layerId(): number { return this.layer.id; }
-
-  private sun = '';
 
   setWeapon(id: WeaponId, now: number): void {
     if ((this.next ?? this.cur?.id) === id) return;
@@ -310,13 +311,8 @@ export class ViewModel {
     }
   }
 
-  /** Arms and gun go dark when the player stands in shade. */
-  setSun(lit: boolean): void {
-    const key = `${lit}${this.space.findComponents('render').length}`; // changes when another gun is built
-    if (key === this.sun) return;
-    this.sun = key;
-    setSunlit(this.space.findComponents('render') as pc.RenderComponent[], lit);
-  }
+  /** Arms and gun take the light of the place where the player stands. `k` is the share of the way to it. */
+  setLight(grid: LightGrid, x: number, y: number, z: number, sun: boolean, k: number): void { this.lit.follow(grid, x, y, z, sun, k); }
 
   setHidden(h: boolean): void {
     if (h === this.hidden) return;

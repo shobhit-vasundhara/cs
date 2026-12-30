@@ -1,5 +1,5 @@
 /**
- * Works out the light on the map and writes public/assets/light/<map>.lm. Run `npm run bake` after changing the map,
+ * Works out the light on the map and writes public/assets/light/<map>.lm, and <map>.lp for people and things that move. Run `npm run bake` after changing the map,
  * its dressing or the sun; the game warns in the console when the file is out of date.
  *
  * Each texel gets: how much of the sun's disc it sees, the light from the open part of the sky, and one bounce of
@@ -11,9 +11,11 @@ import { fileURLToPath } from 'node:url';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { gzipSync } from 'node:zlib';
 import { getMap, MAPS, mapId } from '@sandline/shared/map/index.ts';
+import { NavGrid } from '@sandline/shared/game/nav.ts';
 import { CollisionWorld, createTrace } from '@sandline/shared/physics/world.ts';
 import { type Vec3, vec3 } from '@sandline/shared/math/vec3.ts';
 import { type Chart, filter, LIGHT_SCALE, Lightmap, toByte } from '../src/render/lightmap.ts';
+import { GRID_BYTES, GRID_RISE, GRID_STEP, type GridSize, packGrid } from '../src/render/light-grid.ts';
 import { buildMapEntity } from '../src/render/map-mesh.ts';
 import { buildDecor } from '../src/render/decor.ts';
 import { themeOf } from '../src/render/themes.ts';
@@ -29,8 +31,13 @@ const GLOW_REACH = 480;
 /** Brightness of each kind of lamp. */
 const LAMP = { pendant: 8, tube: 2.6, wall: 3, down: 5.6, spot: 5.2, cove: 1.4 };
 
+/** Rays from each point of the grid. */
+const GRID_RAYS = 384;
+/** `--grid` leaves the light on the map alone and only makes the grid. */
+const gridOnly = process.argv.includes('--grid');
+
 /** A thread is told its map; run by hand, the script takes map names and does all of them without any. */
-const names = isMainThread ? process.argv.slice(2) : [(workerData as { id: string }).id];
+const names = isMainThread ? process.argv.slice(2).filter((a) => !a.startsWith('--')) : [(workerData as { id: string }).id];
 const maps = (names.length ? names.map(mapId) : MAPS.map((m) => m.id)).map((id) => {
   const map = getMap(id), light = new Lightmap(map.sunDir), none = null as never;
   buildMapEntity(none, map, () => 128, light);
@@ -39,6 +46,31 @@ const maps = (names.length ? names.map(mapId) : MAPS.map((m) => m.id)).map((id) 
   // Furniture has plain shapes for collision; its light goes by the shapes one sees.
   return { id, map, light, world: new CollisionWorld(themeOf(map).indoor ? map.brushes.filter((b) => !b.invisible) : map.brushes) };
 });
+
+/** The part of the map where people can be, and which of its points are near enough to matter. */
+function gridOf(map: (typeof maps)[number]['map']): { size: GridSize; want: Uint32Array } {
+  const spots = new NavGrid(new CollisionWorld(map.brushes), map.spawns.map((s) => s.pos)).spots;
+  const lo = (k: 'x' | 'y' | 'z') => spots.reduce((m, p) => Math.min(m, p[k]), Infinity), hi = (k: 'x' | 'y' | 'z') => spots.reduce((m, p) => Math.max(m, p[k]), -Infinity);
+  const x = lo('x') - GRID_STEP, y = lo('y') + 8, z = lo('z') - GRID_STEP;
+  const size = { x, y, z, nx: Math.ceil((hi('x') - x) / GRID_STEP) + 2, ny: Math.ceil((hi('y') + 80 - y) / GRID_RISE) + 1, nz: Math.ceil((hi('z') - z) / GRID_STEP) + 2 };
+  const near = new Set<number>();
+  for (const p of spots) {
+    const i = Math.floor((p.x - x) / GRID_STEP), k = Math.floor((p.z - z) / GRID_STEP), j0 = Math.floor((p.y - y) / GRID_RISE), j1 = Math.ceil((p.y + 80 - y) / GRID_RISE);
+    for (let j = Math.max(0, j0); j <= Math.min(size.ny - 1, j1); j++) for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) near.add((j * size.nz + k + b) * size.nx + i + a);
+  }
+  return { size, want: Uint32Array.from(near) };
+}
+
+async function grid({ id, map, light }: (typeof maps)[number]): Promise<void> {
+  const t0 = performance.now(), { size, want } = gridOf(map), n = size.nx * size.ny * size.nz, shared = new SharedArrayBuffer(n * GRID_BYTES), next = new SharedArrayBuffer(4);
+  await Promise.all(Array.from({ length: Math.max(1, availableParallelism() - 2) }, () => new Promise<void>((ok, fail) => {
+    new Worker(new URL(import.meta.url), { workerData: { id, shared, next, size, want } }).on('error', fail).on('exit', () => ok());
+  })));
+  const packed = gzipSync(packGrid(light.key(), size, new Uint8Array(shared).slice()), { level: 9 });
+  mkdirSync(`${ASSETS}light`, { recursive: true });
+  writeFileSync(`${ASSETS}light/${map.name}.lp`, packed);
+  console.log(`${id}: ${want.length} of ${n} points, ${(packed.length / 1024).toFixed(0)} KB in ${((performance.now() - t0) / 1000).toFixed(0)} s`);
+}
 
 async function main({ id, map, light }: (typeof maps)[number]): Promise<void> {
   const t0 = performance.now(), size = light.width * light.height, n = Math.max(1, availableParallelism() - 2);
@@ -59,7 +91,7 @@ async function main({ id, map, light }: (typeof maps)[number]): Promise<void> {
 }
 
 function work(): void {
-  const { shared, next } = workerData as { shared: SharedArrayBuffer; next: SharedArrayBuffer };
+  const { shared, next, size, want } = workerData as { shared: SharedArrayBuffer; next: SharedArrayBuffer; size?: GridSize; want?: Uint32Array };
   const { map, light, world } = maps[0], look = themeOf(map), SUN = look.sunColor.map((c) => Math.pow(c, 2.2) * look.sunPower), ALBEDO = look.albedo, WALL = look.wallAlbedo, FLOOR = look.floorLight, glowReach = look.indoor ? 150 : GLOW_REACH;
   const px = new Uint8Array(shared), at = new Int32Array(next);
   const tris = new Tris(light.occluders), hdr = look.skyArt ? { width: 256, height: 128, data: paintSky(look.skyArt, 256, 128) } : parseHdr(new Uint8Array(readFileSync(`${ASSETS}sky/sky.hdr`)));
@@ -85,6 +117,62 @@ function work(): void {
     return best;
   };
   const sunny = (p: Vec3, d: Vec3) => cast(p, d) === 1 && !tris.hit(p, d, REACH);
+
+  /** What arrives at `p` from the direction `d`, into `out`. */
+  const light1 = (p: Vec3, d: Vec3) => {
+    const f = cast(p, d);
+    if (f === 1) {
+      if (tris.hit(p, d, 400)) { out[0] = 0.25; out[1] = 0.2; out[2] = 0.14; return; }
+      skyAt(d);
+      for (let k = 0; k < 3; k++) out[k] *= SKY[k] * look.sky;
+      return;
+    }
+    // Furniture in the way: dark, as little light gets between it and here.
+    if (look.indoor && tris.hit(p, d, Math.min(200, f * REACH))) { out[0] = 0.14; out[1] = 0.12; out[2] = 0.1; return; }
+    const col = ALBEDO[world.brushes[tr.brush]?.material] ?? WALL, m = vec3(tr.normal.x, tr.normal.y, tr.normal.z), nl = dot(m, sun);
+    const at2 = vec3(p.x + d.x * REACH * f + m.x, p.y + d.y * REACH * f + m.y, p.z + d.z * REACH * f + m.z);
+    const direct = nl > 0 && sunny(at2, sun) ? nl : 0;
+    // What that surface gets from the sky and from further bounces, as a guess: less the closer it is.
+    const rest = look.indoor ? (m.y > 0.5 ? 1.1 : 0.55) * Math.min(1, 0.22 + (f * REACH) / 160) : 0.1 + 0.3 * Math.min(1, (f * REACH) / 220);
+    for (let k = 0; k < 3; k++) out[k] = col[k] * BOUNCE * (SUN[k] * direct + rest);
+  };
+  /** Light of one lamp where nothing is in between, as if it fell straight on. */
+  const lampAt = (l: { kind: keyof typeof LAMP }, dist: number, dy: number) => LAMP[l.kind] * (l.kind === 'cove' ? 1 : 0.2 + 0.8 * Math.max(0, dy / dist)) * (1 - dist / 760) / (1 + (dist / 90) ** 2);
+  const signAt = (dist: number) => (2.2 * (look.glow ?? 1) * (1 - dist / glowReach)) / (1 + (dist / 80) ** 2);
+
+  /** One point of the grid: the light all round, and from which side it comes. */
+  const probe = (i: number) => {
+    const g = size!, p = vec3(g.x + (i % g.nx) * GRID_STEP, g.y + Math.floor(i / (g.nx * g.nz)) * GRID_RISE, g.z + (Math.floor(i / g.nx) % g.nz) * GRID_STEP);
+    if (world.testPosition(p, zero, zero, tr)) return;
+    const all = [0, 0, 0], way = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    const add = (d: Vec3, r: number, gr: number, b: number) => { const c = [r, gr, b]; for (let k = 0; k < 3; k++) { all[k] += c[k]; way[k] += c[k] * d.x; way[3 + k] += c[k] * d.y; way[6 + k] += c[k] * d.z; } };
+    for (let q = 0; q < GRID_RAYS; q++) {
+      const y = 1 - (2 * q + 1) / GRID_RAYS, s = Math.sqrt(1 - y * y), a = q * 2.399963, d = vec3(Math.cos(a) * s, y, Math.sin(a) * s);
+      light1(p, d);
+      add(d, out[0] / GRID_RAYS, out[1] / GRID_RAYS, out[2] / GRID_RAYS);
+    }
+    const from = (at: Vec3, color: readonly number[], reach: number, k: (dist: number, dy: number) => number) => {
+      const dx = at.x - p.x, dy = at.y - p.y, dz = at.z - p.z, dist = Math.hypot(dx, dy, dz) || 1;
+      if (dist > reach || world.trace(p, at, zero, zero, tr).fraction < 1) return;
+      const d = vec3(dx / dist, dy / dist, dz / dist);
+      if (look.indoor && tris.hit(p, d, dist - 12)) return;
+      const f = k(dist, dy) / 4;
+      add(d, color[0] * f, color[1] * f, color[2] * f);
+    };
+    for (const l of map.lamps ?? []) from(l.pos, l.color, 760, (dist, dy) => lampAt(l, dist, dy));
+    for (const l of light.lamps) from(l.pos, l.color, glowReach, signAt);
+    const o = i * GRID_BYTES;
+    for (let k = 0; k < 3; k++) {
+      px[o + k] = Math.max(1, Math.min(255, Math.round(Math.sqrt((all[k] + FLOOR[k]) / 2) * 255)));
+      const whole = 2 * (px[o + k] / 255) ** 2;
+      for (let a = 0; a < 3; a++) px[o + 3 + a * 3 + k] = Math.max(1, Math.min(255, Math.round(128 + (127 * way[a * 3 + k]) / whole)));
+    }
+  };
+  if (size) {
+    for (let i = Atomics.add(at, 0, 1); i < want!.length; i = Atomics.add(at, 0, 1)) probe(want![i]);
+    parentPort!.close();
+    return;
+  }
 
   const bake = (c: Chart, seed: number) => {
     const { w, h } = c, face = look.indoor ? 0 : dot(c.n, sun), val = new Float32Array(w * h * 4), ok = new Uint8Array(w * h);
@@ -120,23 +208,12 @@ function work(): void {
       for (let q = 0; q < rays; q++) {
         const u = (q + 0.5) / rays, a = q * 2.399963 + turn, s = Math.sqrt(u), t = Math.sqrt(1 - u), ca = Math.cos(a) * s, sa = Math.sin(a) * s;
         const d = vec3(tx.x * ca + ty.x * sa + n.x * t, tx.y * ca + ty.y * sa + n.y * t, tx.z * ca + ty.z * sa + n.z * t);
-        const f = cast(p, d);
-        if (f === 1) {
-          if (tris.hit(p, d, 400)) { r += 0.25; g += 0.2; b += 0.14; continue; }
-          skyAt(d); r += out[0] * SKY[0] * look.sky; g += out[1] * SKY[1] * look.sky; b += out[2] * SKY[2] * look.sky; continue;
-        }
-        // Furniture in the way: dark, as little light gets between it and here.
-        if (look.indoor && tris.hit(p, d, Math.min(200, f * REACH))) { r += 0.14; g += 0.12; b += 0.1; continue; }
-        const col = ALBEDO[world.brushes[tr.brush]?.material] ?? WALL, m = vec3(tr.normal.x, tr.normal.y, tr.normal.z), nl = dot(m, sun);
-        const at2 = vec3(p.x + d.x * REACH * f + m.x, p.y + d.y * REACH * f + m.y, p.z + d.z * REACH * f + m.z);
-        const direct = nl > 0 && sunny(at2, sun) ? nl : 0;
-        // What that surface gets from the sky and from further bounces, as a guess: less the closer it is.
-        const rest = look.indoor ? (m.y > 0.5 ? 1.1 : 0.55) * Math.min(1, 0.22 + (f * REACH) / 160) : 0.1 + 0.3 * Math.min(1, (f * REACH) / 220);
-        r += col[0] * BOUNCE * (SUN[0] * direct + rest); g += col[1] * BOUNCE * (SUN[1] * direct + rest); b += col[2] * BOUNCE * (SUN[2] * direct + rest);
+        light1(p, d);
+        r += out[0]; g += out[1]; b += out[2];
       }
       // Lamps, each as four points for a soft shadow.
       for (const l of lamps) {
-        const k = LAMP[l.kind], dx = l.pos.x - p.x, dy = l.pos.y - p.y, dz = l.pos.z - p.z, dist = Math.hypot(dx, dy, dz);
+        const dx = l.pos.x - p.x, dy = l.pos.y - p.y, dz = l.pos.z - p.z, dist = Math.hypot(dx, dy, dz);
         const cos = (dx * n.x + dy * n.y + dz * n.z) / dist;
         if (dist > 760 || cos <= 0) continue;
         let clear = 0;
@@ -147,7 +224,7 @@ function work(): void {
           clear++;
         }
         // Shades throw most of it downwards.
-        const f = rays * (clear / 4) * k * cos * (l.kind === 'cove' ? 1 : 0.2 + 0.8 * Math.max(0, dy / dist)) * (1 - dist / 760) / (1 + (dist / 90) ** 2);
+        const f = rays * (clear / 4) * cos * lampAt(l, dist, dy);
         r += l.color[0] * f; g += l.color[1] * f; b += l.color[2] * f;
       }
       // Signs and flames shine every way but not far.
@@ -156,7 +233,7 @@ function work(): void {
         if (dd > glowReach ** 2) continue;
         const dist = Math.sqrt(dd), cos = (dx * n.x + dy * n.y + dz * n.z) / dist;
         if (cos <= 0 || world.trace(p, l.pos, zero, zero, tr).fraction < 1) continue;
-        const f = (rays * 2.2 * (look.glow ?? 1) * cos * (1 - dist / glowReach)) / (1 + (dist / 80) ** 2);
+        const f = rays * cos * signAt(dist);
         r += l.color[0] * f; g += l.color[1] * f; b += l.color[2] * f;
       }
       const s = c.small ? 1 : look.indoor ? 0.94 + 0.06 * stain(p, n) : stain(p, n);
@@ -280,4 +357,4 @@ function dot(a: Vec3, b: Vec3): number { return a.x * b.x + a.y * b.y + a.z * b.
 function cross(a: Vec3, b: Vec3): Vec3 { return vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
 function unit(v: Vec3): Vec3 { const l = Math.hypot(v.x, v.y, v.z) || 1; return vec3(v.x / l, v.y / l, v.z / l); }
 
-if (isMainThread) for (const m of maps) await main(m); else work();
+if (isMainThread) for (const m of maps) { if (!gridOnly) await main(m); await grid(m); } else work();

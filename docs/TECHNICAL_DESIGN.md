@@ -117,13 +117,14 @@ draw others 6 ticks in the past                events, match state and roster as
 - WebGPU is preferred, with WebGL2 fallback. Device type is shown in the perf panel; `?gfx=webgl2` or `?gfx=webgpu` forces one.
 - **Map geometry.**
   - Brushes are converted to polygons, then merged into one mesh per material and 1536 unit square of the map, drawn near to far.
-  - Static, frustum culled. Sky light, one bounce of sunlight and the sun's shadows are baked by `npm run bake` (`tools/bake-light.ts`) and loaded by `render/lightmap.ts`; there are no real-time shadows.
+  - Static, frustum culled. Sky light, one bounce of sunlight and the sun's shadows are baked by `npm run bake` (`tools/bake-light.ts`) and loaded by `render/lightmap.ts`. The same tool bakes a grid of light for players and guns (`render/light-grid.ts`). The only real-time shadows are those of players on the ground (`render/shadows.ts`).
 - **Textures** are block-compressed (BC1, BC3) in workers while loading (`render/textures.ts`), with plain RGBA as the fallback.
 - **Characters and props.** Instancing for repeated props. Players behind walls are not drawn, and animated at a quarter of the rate or less.
 - **Zero per-frame allocation** in sim, input and camera code (scratch vectors are reused). The GC is checked in a Chrome profile each phase.
 - **Adaptive quality.**
-  - Presets: Low, Medium, High, Ultra (pixel ratio and post effects; Low and Medium draw straight to the screen).
-  - `AutoScale` lowers the resolution, to 68% at the least, only when the graphics card misses the frame rate.
+  - Presets: Low, Medium, High, Ultra (pixel ratio and post effects; Low and Medium draw into a target of their own, which `render/screen.ts` copies or stretches to the screen; High and Ultra use the engine's `CameraFrame`).
+  - While a map loads, `chooseLook` measures the graphics card and picks edge smoothing (4, 2 or no samples; WebGPU has no 2) and full or plain shading.
+  - `AutoScale` lowers the resolution, to half per side at the least, only when the graphics card misses the frame rate, and raises it again later.
 - **Instrumentation** is real measurements only:
   - FPS
   - frame time (avg, p99, max)

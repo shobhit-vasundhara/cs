@@ -93,7 +93,7 @@ export type GameEvent =
   | { type: 'blind'; player: number; dur: number }
   | { type: 'spawn'; player: number }
   | { type: 'bomb'; what: 'planted' | 'defused' | 'exploded' | 'picked' | 'dropped' | 'planting' | 'defusing'; player: number }
-  | { type: 'round'; what: 'start' | 'live' | 'end' | 'half' | 'over'; winner: TeamId | '' }
+  | { type: 'round'; what: 'start' | 'live' | 'end' | 'half' | 'overtime' | 'over'; winner: TeamId | '' }
   | { type: 'pickup'; player: number; weapon: WeaponId };
 
 /** Hits do not slow anyone below this, units a second. */
@@ -131,6 +131,8 @@ export class GameSim {
   tick = 0;
   /** Stay in warm-up even with players on both sides. */
   gate = false;
+  /** Hosted match: 7 to 7 is not settled by a single round. */
+  overtime = false;
   options: SimOptions;
   readonly rng: Rng;
   /** Site the T bots are going for this round. */
@@ -386,7 +388,7 @@ export class GameSim {
     const m = this.match;
     if (m.mode === 'tdm') {
       if (m.phase === 'live') {
-        if (this.time >= m.endsAt || Math.max(m.scoreT, m.scoreCT) >= RULES.tdmScore) {
+        if (this.time >= m.endsAt + (m.scoreT === m.scoreCT ? RULES.tdmExtra : 0) || Math.max(m.scoreT, m.scoreCT) >= RULES.tdmScore) {
           m.phase = 'over';
           m.winner = m.scoreT === m.scoreCT ? '' : m.scoreT > m.scoreCT ? 'T' : 'CT';
           m.reason = 'score';
@@ -411,14 +413,20 @@ export class GameSim {
     } else if (m.phase === 'end') {
       if (m.bomb.state === 'planted' && this.time >= m.bomb.at) this.detonateBomb();
       if (this.time < m.endsAt) return;
-      if (Math.max(m.scoreT, m.scoreCT) >= RULES.winScore) {
+      const even = RULES.halfRounds * 2, extra = m.scoreT + m.scoreCT - even;
+      if (Math.max(m.scoreT, m.scoreCT) >= RULES.winScore && (!this.overtime || extra < 1 || extra > RULES.overtimeRounds || Math.abs(m.scoreT - m.scoreCT) > 1)) {
         m.phase = 'over';
         m.winner = m.scoreT > m.scoreCT ? 'T' : 'CT';
         m.endsAt = this.time + RULES.matchEnd;
         this.out.push({ type: 'round', what: 'over', winner: m.winner });
         this.matchVersion++;
       } else {
-        if (m.round === RULES.halfRounds) this.swapSides();
+        if (m.round === RULES.halfRounds) this.swapSides('half');
+        else if (this.overtime && extra >= 0) {
+          this.swapSides('overtime');
+          // Both sides can buy everything: a round without guns must not decide a match.
+          for (const p of this.players) p.money = RULES.overtimeMoney;
+        }
         this.startRound();
       }
     } else if (m.phase === 'over' && this.time >= m.endsAt) {
@@ -426,12 +434,12 @@ export class GameSim {
     }
   }
 
-  private swapSides(): void {
+  private swapSides(what: 'half' | 'overtime'): void {
     const m = this.match;
     [m.scoreT, m.scoreCT] = [m.scoreCT, m.scoreT];
     this.lossStreak = { T: 0, CT: 0 };
     for (const p of this.players) { p.team = otherTeam(p.team); this.resetGear(p); }
-    this.out.push({ type: 'round', what: 'half', winner: '' });
+    this.out.push({ type: 'round', what, winner: '' });
   }
 
   private detonateBomb(): void {

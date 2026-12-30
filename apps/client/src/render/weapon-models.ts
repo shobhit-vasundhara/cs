@@ -1,4 +1,5 @@
 import * as pc from 'playcanvas';
+import { gridLit } from './light-grid.ts';
 import { compressModel } from './textures.ts';
 import type { WeaponId } from '@sandline/shared/weapons/defs.ts';
 
@@ -50,19 +51,24 @@ export class WeaponLibrary {
     let done = 0;
     await Promise.all(ids.map(async (id) => {
       lib.res.set(id, await loadContainer(app, `${base}/weapons/${id}.glb`));
-      lib.tune(id);
+      lib.tune(app.graphicsDevice, id);
       progress(++done, ids.length);
     }));
     return lib;
   }
 
   /** The models come from different artists: bring their finishes into one range. */
-  private tune(id: WeaponId): void {
+  private tune(device: pc.GraphicsDevice, id: WeaponId): void {
     const mats = (this.res.get(id) as unknown as { materials: pc.Asset[] }).materials.map((a) => a.resource as pc.StandardMaterial);
     const k = TINT[id];
     for (const m of mats) {
       if (k) m.diffuse = new pc.Color(m.diffuse.r * k, m.diffuse.g * k, m.diffuse.b * k);
       if (id === 'awp' && !m.diffuseMap) { m.diffuse = new pc.Color(0.01, 0.015, 0.03); m.gloss = 0.95; } // scope glass
+      gridLit(device, m);
+      for (const [lang, grey] of [[pc.SHADERLANGUAGE_GLSL, STEEL_GLSL], [pc.SHADERLANGUAGE_WGSL, STEEL_WGSL]] as const) {
+        const from = pc.ShaderChunks.get(device, lang).get('diffusePS'), end = from.lastIndexOf('}');
+        m.getShaderChunks(lang).set('diffusePS', from.slice(0, end) + grey + from.slice(end));
+      }
       m.update();
     }
   }
@@ -80,6 +86,16 @@ export class WeaponLibrary {
     return { id, root, mag: find('mag'), bolt: find('bolt'), meta };
   }
 }
+
+/** Some of the textures show steel as navy blue: take the blue out of what is more blue than anything else. */
+const STEEL_GLSL = `
+	float cold = dAlbedo.b - max(dAlbedo.r, dAlbedo.g);
+	dAlbedo = mix(dAlbedo, vec3(dot(dAlbedo, vec3(0.3, 0.5, 0.2)) * 1.15), clamp(cold / (dAlbedo.b + 0.001) * 4.0, 0.0, 0.85));
+`;
+const STEEL_WGSL = `
+	let cold = dAlbedo.b - max(dAlbedo.r, dAlbedo.g);
+	dAlbedo = mix(dAlbedo, vec3f(dot(dAlbedo, vec3f(0.3, 0.5, 0.2)) * 1.15), clamp(cold / (dAlbedo.b + 0.001) * 4.0, 0.0, 0.85));
+`;
 
 export function loadContainer(app: pc.AppBase, url: string): Promise<pc.ContainerResource> {
   return new Promise((resolve, reject) => {

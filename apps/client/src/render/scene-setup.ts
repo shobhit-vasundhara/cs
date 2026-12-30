@@ -3,8 +3,8 @@ import type { MapDef } from '@sandline/shared/map/types.ts';
 import { themeOf } from './themes.ts';
 import type { QualityPreset } from '../settings/settings.ts';
 
-/** Cap on devicePixelRatio. Shadows are baked, so quality only sets resolution and post effects. */
-export const PIXEL_RATIO: Record<QualityPreset, number> = { low: 1, medium: 1.5, high: 2, ultra: 2 };
+/** Most pixels per CSS pixel and side that the scene is drawn with. Shadows are baked, so quality only sets resolution and post effects. */
+const PIXEL_RATIO: Record<QualityPreset, number> = { low: 1, medium: 1.5, high: 2, ultra: 2 };
 
 /** Scene-wide lighting that is the same on every map. */
 export function setupLighting(app: pc.AppBase): void {
@@ -49,6 +49,9 @@ export function makeSun(map: MapDef): pc.Entity {
   return sun;
 }
 
-export function applyQuality(app: pc.AppBase, q: QualityPreset, resolutionScale: number): void {
-  app.graphicsDevice.maxPixelRatio = Math.min(window.devicePixelRatio || 1, PIXEL_RATIO[q]) * resolutionScale;
+/** Set the size of the canvas, which depends on the screen only. Returns the share of it, per side, that this quality draws. */
+export function canvasShare(app: pc.AppBase, q: QualityPreset): number {
+  const screen = window.devicePixelRatio || 1, canvas = Math.min(screen, Math.max(1.5, PIXEL_RATIO[q]));
+  app.graphicsDevice.maxPixelRatio = canvas;
+  return Math.min(screen, PIXEL_RATIO[q]) / canvas;
 }

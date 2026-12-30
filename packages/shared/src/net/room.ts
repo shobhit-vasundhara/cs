@@ -78,7 +78,7 @@ export class Room {
     this.code = code;
     this.options = options;
     this.sim = new GameSim(map, { mode: options.mode, difficulty: options.difficulty, botsShoot: true }, nav);
-    this.sim.gate = options.cup === true;
+    this.sim.gate = this.sim.overtime = options.cup === true;
     this.fillBots();
     this.sim.restartMatch();
   }
@@ -605,7 +605,7 @@ export class Room {
     const old = this.sim, o = (this.options = { ...this.options, ...to }), same = o.map === old.map.name;
     this.movedAt = this.age;
     this.sim = new GameSim(same ? old.map : getMap(o.map), { mode: o.mode, difficulty: o.difficulty, botsShoot: true }, same ? old.nav : this.navFor?.(o.map));
-    this.sim.gate = o.cup === true;
+    this.sim.gate = this.sim.overtime = o.cup === true;
     this.vote = null;
     this.pending = [];
     this.sentMatch = -1;

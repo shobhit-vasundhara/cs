@@ -201,6 +201,21 @@ test('bots play full rounds and every hotspot is walkable', () => {
   assert.ok(out.some((e) => e.type === 'bomb' && e.what === 'planted'));
 });
 
+test('bots put their smoke on the bomb site', () => {
+  const sim = new GameSim(buildDust(), { mode: 'bomb', difficulty: 'normal', botsShoot: true, seed: 7 }), at: number[] = [];
+  for (let i = 0; i < 10; i++) sim.addPlayer(`b${i}`, i < 5 ? 'T' : 'CT', true);
+  sim.restartMatch();
+  for (let i = 0; i < 60 * 60 * 8 && at.length < 3; i++) {
+    const out: GameEvent[] = [], b = sim.match.bomb;
+    sim.step(out);
+    for (const e of out) if (e.type === 'explode' && e.kind === 'smoke') {
+      const site = Object.values(sim.map.bombsites!).map((z) => Math.hypot((z.min.x + z.max.x) / 2 - e.pos.x, (z.min.z + z.max.z) / 2 - e.pos.z));
+      at.push(Math.min(...site, b.state === 'planted' ? Math.hypot(b.x - e.pos.x, b.z - e.pos.z) : Infinity));
+    }
+  }
+  assert.ok(at.length >= 1 && at.every((d) => d < 320), at.map(Math.round).join(' '));
+});
+
 test('ammo is sold by the box at CS 1.6 prices, and only while there is room and money', () => {
   const sim = new GameSim(buildDust(), { mode: 'bomb', difficulty: 'normal', botsShoot: false, seed: 3 });
   const p = sim.addPlayer('T', 'T', false);

@@ -3,6 +3,7 @@ import type { MapDef } from '@sandline/shared/map/types.ts';
 import { CollisionWorld } from '@sandline/shared/physics/world.ts';
 import { buildDecor } from './decor.ts';
 import { createDevMaterials } from './dev-materials.ts';
+import { LightGrid, setGridSun } from './light-grid.ts';
 import { Lightmap } from './lightmap.ts';
 import { buildMapEntity } from './map-mesh.ts';
 import { freeTexture, loadPbrMaterials, MATERIAL_SPECS } from './pbr-materials.ts';
@@ -30,6 +31,8 @@ export interface World {
   /** Everything on the graphics card that was made for this map, apart from its models. Pictures may be shared with other maps. */
   materials: Set<pc.StandardMaterial>;
   textures: Set<pc.Texture>;
+  /** Light on people and things that move. */
+  grid: LightGrid;
   /** Whether the sun reaches a point. */
   sunAt(x: number, y: number, z: number): boolean;
 }
@@ -75,6 +78,7 @@ export class Worlds {
     setLite(w.root, this.lite);
     w.sun.light!.layers = this.layers;
     setFog(this.app, w.map);
+    setGridSun(this.app.graphicsDevice, w.grid);
     if (w.sky) { this.app.scene.envAtlas = w.sky.envAtlas; this.app.scene.skybox = w.sky.skybox; this.app.scene.skyboxMip = 0; }
     this.current = w;
     // A map that is loading may be about to use the same pictures.
@@ -133,17 +137,18 @@ export class Worlds {
     const root = new pc.Entity(`world:${map.name}`), sun = makeSun(map);
     root.enabled = sun.enabled = false;
     for (const make of meshes) root.addChild(make(materials));
-    await light.load(device, `${assets}/light/${map.name}.lm`, physics, sun.light!);
+    const look = themeOf(map), grid = new LightGrid(map.sunDir, look.sunColor, look.sunPower);
+    await Promise.all([light.load(device, `${assets}/light/${map.name}.lm`, physics, sun.light!), grid.load(`${assets}/light/${map.name}.lp`, light.key())]);
     const own = new Set(materials.values()), textures = new Set<pc.Texture>();
     for (const r of root.findComponents('render') as pc.RenderComponent[]) for (const mi of r.meshInstances) own.add(mi.material as pc.StandardMaterial);
     for (const m of own) for (const k of [...MAPS, 'lightMap'] as const) { const t = m[k] as pc.Texture | null; if (t) textures.add(t); }
     const sunAt = (x: number, y: number, z: number) => light.reaches(physics, x, y, z);
     progress(0.9);
-    if (map.props?.length) root.addChild(await loadProps(app, assets, map.props, sunAt));
+    if (map.props?.length) root.addChild(await loadProps(app, assets, map.props, grid, sunAt));
     light.release();
     app.root.addChild(root);
     app.root.addChild(sun);
     progress(1);
-    return { map, physics, root, sun, sky: await sky, materials: own, textures, sunAt };
+    return { map, physics, root, sun, sky: await sky, materials: own, textures, grid, sunAt };
   }
 }

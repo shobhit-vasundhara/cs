@@ -22,8 +22,9 @@ import type { Effects } from '../render/effects.ts';
 import type { Atmosphere } from '../render/atmosphere.ts';
 import { themeOf } from '../render/themes.ts';
 import type { World } from '../render/world.ts';
-import { Character, type CharacterLibrary } from '../render/character.ts';
-import { setSunlit } from '../render/lightmap.ts';
+import { Character, type CharacterLibrary, type CharacterPose } from '../render/character.ts';
+import { type LightGrid, Lit } from '../render/light-grid.ts';
+import { RODS } from '../render/shadows.ts';
 import type { WeaponLibrary, WeaponModel } from '../render/weapon-models.ts';
 import { type AudioEngine, surfaceOf } from '../audio/audio-engine.ts';
 import type { Hud, RadarDot } from '../ui/hud.ts';
@@ -41,7 +42,11 @@ const RUN_SPEED = 150; // footsteps are silent below this, as in CS
 const DEATH_VIEW = 1.6;
 /** Seconds a body lies there, and then takes to sink away. */
 const BODY_TIME = 6, BODY_SINK = 1.5;
-const BODY_MIN = vec3(-8, 0, -8), BODY_MAX = vec3(8, 16, 8);
+/** From here on a shadow is only a soft spot. */
+const SHADOW_FAR = 1500;
+const poseOf = (v: RemoteView): CharacterPose => ({ x: v.x, y: v.y, z: v.z, yaw: v.yaw, pitch: v.pitch, vx: v.vx, vz: v.vz, ducked: (v.flags & PF.DUCKED) !== 0, onGround: (v.flags & PF.GROUND) !== 0, busy: (v.flags & PF.BUSY) !== 0, reloading: (v.flags & PF.RELOAD) !== 0 });
+/** How hard a deadly hit pushes, units a second. */
+const PUSH: Partial<Record<WeaponId | 'fall', number>> = { awp: 420, deagle: 300, ak47: 240, m4a1: 220, he: 460, c4: 700, knife: 130, fall: 0 };
 type SpecView = 'eye' | 'chase' | 'free';
 const VIEW_NAME: Record<SpecView, string> = { eye: 'first person', chase: 'third person', free: 'free camera' };
 /** Who can be joined. `spec` only watches. */
@@ -54,9 +59,9 @@ export interface GameDeps {
   audio: AudioEngine; hud: Hud; characters: CharacterLibrary; weapons: WeaponLibrary;
 }
 
-interface Remote { sunIn: number; poseIn: number; sawAt: number; lookIn: number; lag: number; char: Character; step: number; seenUntil: number; view: RemoteView; spawnId: number; pool: boolean; body: Body | null }
-/** A dead player's body: the match stops moving it at death, so its fall is worked out here. */
-interface Body { x: number; y: number; z: number; yaw: number; vx: number; vy: number; vz: number; at: number; rest: boolean }
+interface Remote { reach: number; sunIn: number; sun: boolean; poseIn: number; sawAt: number; lookIn: number; lag: number; char: Character; step: number; seenUntil: number; view: RemoteView; spawnId: number; pool: boolean; body: Body | null }
+/** A dead player's body: the match stops moving it at death, so its fall is worked out here. Where it is, and when it died. */
+interface Body { x: number; y: number; z: number; yaw: number; at: number }
 
 /**
  * Presentation: feeds local input into the NetClient and turns predicted and
@@ -75,6 +80,8 @@ export class ClientGame {
   private map!: MapDef;
   private world!: CollisionWorld;
   private sunAt!: World['sunAt'];
+  private grid!: LightGrid;
+  private readonly lits = new WeakMap<WeaponModel, Lit>();
   /** Where the free camera may go. */
   private readonly room3 = { x0: 0, x1: 0, y0: 0, z0: 0, z1: 0 };
   private settings: Readonly<Settings>;
@@ -91,6 +98,10 @@ export class ClientGame {
   private readonly tr = createTrace();
   private readonly from = vec3();
   private readonly to = vec3();
+  private readonly ground = vec3();
+  private extra = false;
+  private readonly slope = vec3();
+  private readonly rods = new Float32Array(RODS * 8);
   private readonly impacts: WorldImpact[] = [];
   private readonly v = new pc.Vec3();
   private fps = 0;
@@ -141,7 +152,7 @@ export class ClientGame {
     this.d = deps;
     this.setWorld(world);
     deps.fx.floorAt = (x, y, z) => this.floor(x, y, z);
-    this.bombLight.addComponent('light', { type: 'omni', color: new pc.Color(1, 0.12, 0.05), intensity: 0, range: 130, castShadows: false });
+    this.bombLight.addComponent('light', { type: 'omni', color: new pc.Color(1, 0.12, 0.05), intensity: 0, range: 130, castShadows: false, affectDynamic: true, affectLightmapped: true });
     deps.app.root.addChild(this.bombLight);
 
     const { input, hud } = deps;
@@ -207,6 +218,7 @@ export class ClientGame {
     this.map = w.map;
     this.world = w.physics;
     this.sunAt = w.sunAt;
+    this.grid = w.grid;
     const r = this.room3;
     r.x0 = r.z0 = r.y0 = Infinity; r.x1 = r.z1 = -Infinity;
     // Floors reach far down; everything else stands on them.
@@ -216,7 +228,7 @@ export class ClientGame {
     }
     this.d.hud.setMap(w.map);
     this.d.atmosphere.setTheme(themeOf(w.map), w.physics);
-    { const look = themeOf(w.map); this.d.fx.setLight(look.sunColor, look.sunPower, look.ambient?.gain ?? 1); }
+    { const look = themeOf(w.map); this.d.fx.setLight(look.sunColor, look.sunPower, look.ambient?.gain ?? 1, w); }
     this.d.fx.clear();
   }
 
@@ -254,47 +266,47 @@ export class ClientGame {
     const { app, camera, characters, weapons, viewmodel, fx, atmosphere } = this.d;
     const frame = () => new Promise<void>((r) => { app.once('frameend', () => r()); });
     this.warm = false;
+    // Changing the quality warms up again during a match: what the player sees there comes back afterwards.
+    const smokes = fx.smokes.list();
     const { x: ox, y: oy, z: oz } = this.map.view!.pos;
     camera.update(ox, oy, oz, -4, 0);
     const temp: { destroy(): void }[] = [];
-    // Sunlit and shaded models use different shaders: draw both.
-    [true, false].forEach((sun, row) => {
-      (['T', 'CT'] as const).forEach((team, i) => {
-        const c = new Character(characters, weapons, team);
-        app.root.addChild(c.root);
-        c.setWeapon(team === 'T' ? 'ak47' : 'm4a1');
-        c.setSun(sun);
-        c.update(0.016, { x: ox - 24 + i * 50, y: oy - 64, z: oz - 160 - row * 40, yaw: 0, pitch: 0, vx: 0, vz: 0, ducked: false, onGround: true, busy: false, reloading: false });
-        temp.push(c);
-      });
-      WEAPON_IDS.forEach((id, i) => {
-        const w = weapons.create(id);
-        w.root.setPosition(ox - 74 + i * 12, oy - 24 + row * 20, oz - 170);
-        app.root.addChild(w.root);
-        setSunlit(w.root.findComponents('render') as pc.RenderComponent[], sun);
-        temp.push(w.root);
-      });
+    (['T', 'CT'] as const).forEach((team, i) => {
+      const c = new Character(characters, weapons, team);
+      app.root.addChild(c.root);
+      c.setWeapon(team === 'T' ? 'ak47' : 'm4a1');
+      c.update(0.016, { x: ox - 24 + i * 50, y: oy - 64, z: oz - 160, yaw: 0, pitch: 0, vx: 0, vz: 0, ducked: false, onGround: true, busy: false, reloading: false });
+      temp.push(c);
+    });
+    WEAPON_IDS.forEach((id, i) => {
+      const w = weapons.create(id);
+      w.root.setPosition(ox - 74 + i * 12, oy - 24, oz - 170);
+      app.root.addChild(w.root);
+      this.light(w, ox, oy, oz, 1);
+      temp.push(w.root);
     });
     this.bombLight.light!.intensity = 1;
     this.torch.enabled = true;
     this.bombLight.setPosition(ox, oy - 34, oz - 160);
     const p = { x: ox, y: oy - 24, z: oz - 200 }, up = { x: 0, y: 1, z: 0 };
-    fx.explosion(p, false); fx.smoke(p); fx.flashbang(p); fx.tracer({ x: ox - 64, y: oy - 24, z: oz - 140 }, { x: ox - 64, y: oy - 24, z: oz - 340 });
+    fx.explosion(p, false); fx.smokes.add(p, 1); fx.flashbang(p); fx.tracer({ x: ox - 64, y: oy - 24, z: oz - 140 }, { x: ox - 64, y: oy - 24, z: oz - 340 });
     fx.impact({ x: ox, y: oy - 63.9, z: oz - 180 }, up, 'ground'); fx.blood(p, up, true, null, 0); fx.muzzle(p, up, 8);
+    const lit = new Lit();
+    lit.sun.fill(1);
     viewmodel.setHidden(false);
     // Draw the whole map, also what the camera does not see, so that nothing is prepared at first sight during play.
     const culled = (app.root.findComponents('render') as pc.RenderComponent[]).flatMap((c) => c.meshInstances).filter((m) => m?.cull);
     for (const m of culled) m.cull = false;
-    for (let i = 0; i < WEAPON_IDS.length * 2; i++) {
-      viewmodel.setWeapon(WEAPON_IDS[i % WEAPON_IDS.length], i);
-      viewmodel.setSun(i < WEAPON_IDS.length);
-      viewmodel.setTeam(i % 2 ? 'T' : 'CT'); // the odd weapon count gives both teams both lights
+    for (let i = 0; i < WEAPON_IDS.length; i++) {
+      viewmodel.setWeapon(WEAPON_IDS[i], i);
+      viewmodel.setTeam(i % 2 ? 'T' : 'CT');
       viewmodel.update(0.016, i + 0.9, 0, 0, true, false);
       // After update, which puts a flash out that is older than a few frames.
       viewmodel.prime();
-      atmosphere.update(i % 3 === 2 ? 0.5 : 0);
+      atmosphere.update();
+      fx.shadows.body(this.rods.fill(6), p, up, [0, 1, 0], 100, lit, 1);
       fx.update(0.016);
-      progress(i / (WEAPON_IDS.length * 2));
+      progress(i / WEAPON_IDS.length);
       await frame();
     }
     // WebGPU compiles in the background: wait until the GPU has really drawn it all.
@@ -305,8 +317,10 @@ export class ClientGame {
     this.bombLight.light!.intensity = 0;
     this.torch.enabled = false;
     fx.clear();
+    for (const s of smokes) fx.smokes.add(s.at, s.age);
     viewmodel.primed();
     viewmodel.setHidden(true);
+    this.lastHeld = null;
     this.last = -1;
     this.warm = true;
   }
@@ -348,7 +362,7 @@ export class ClientGame {
           if (h) { this.freeAt.x = h.x; this.freeAt.y = h.y + 220; this.freeAt.z = h.z; }
           this.d.hud.reset();
           this.d.hud.setVisible(true);
-          for (const s of net.smokes) this.d.fx.smoke(s.pos, Math.max(0, net.time - s.from));
+          for (const s of net.smokes) this.d.fx.smokes.add(s.pos, Math.max(0, net.time - s.from));
           resolve();
         };
         net.onSpawn = (yaw) => this.spawned(yaw);
@@ -592,7 +606,7 @@ export class ClientGame {
       }
       case 'impact': if (e.material === 'knife') { fx.impact(e.pos, e.normal, e.material); audio.play('knife:hit', e.pos, 0.4); } else this.strike(e, 0.5); break;
       case 'melee': audio.play('fire:knife', this.remotes.get(e.player)?.view ?? null, 0.8); this.remotes.get(e.player)?.char.onMelee(e.stab); if (e.player === this.shown) this.d.viewmodel.onMelee(now, e.stab); break;
-      case 'reload': { if (e.player === this.shown) this.d.viewmodel.onReload(now, e.duration); const v = this.remotes.get(e.player)?.view; if (v) this.reloadSound(e.weapon, e.duration, { x: v.x, y: v.y + 45, z: v.z }, 0.8); break; }
+      case 'reload': { if (e.player === this.shown) this.d.viewmodel.onReload(now, e.duration); const r = this.remotes.get(e.player), v = r?.view; r?.char.onReload(e.duration); if (v) this.reloadSound(e.weapon, e.duration, { x: v.x, y: v.y + 45, z: v.z }, 0.8); break; }
       case 'throw': this.remotes.get(e.player)?.char.onThrow(); if (e.player === this.shown) this.d.viewmodel.onThrow(now); break;
       case 'damage': {
         if (e.victim === me) {
@@ -604,7 +618,7 @@ export class ClientGame {
           return;
         }
         const v = this.remotes.get(e.victim), floor = v ? v.view.y : e.pos.y - 40;
-        v?.char.onHit();
+        v?.char.onHit(e.dir, e.amount, e.group === 'head');
         // Spray the wall behind if there is one close by.
         const far = vec3(e.pos.x + e.dir.x * 110, e.pos.y + e.dir.y * 110, e.pos.z + e.dir.z * 110), z = vec3();
         this.world.trace(vec3(e.pos.x, e.pos.y, e.pos.z), far, z, z, this.tr);
@@ -623,7 +637,7 @@ export class ClientGame {
           this.watching = e.killer === me ? -1 : e.killer;
         } else {
           const r = this.remotes.get(e.victim);
-          if (r) this.drop(r);
+          if (r) this.drop(r, { dir: e.dir, power: PUSH[e.weapon] ?? 170, head: e.headshot });
           if (e.killer === me) { hud.hitmark(now, true, e.headshot); audio.play('killed', null, 0.65); }
         }
         break;
@@ -635,7 +649,7 @@ export class ClientGame {
         if (e.kind === 'he') { fx.explosion(e.pos, false); this.shake = Math.max(this.shake, 3.2 * Math.max(0, 1 - d / 900)); if (d < 260 && n.alive) audio.deafen(1.6); }
         else if (e.kind === 'c4') { fx.explosion(e.pos, true); this.shake = Math.max(this.shake, 7 * Math.max(0.15, 1 - d / 3500)); if (d < 1500) audio.deafen(3); }
         else if (e.kind === 'flash') fx.flashbang(e.pos);
-        else fx.smoke(e.pos);
+        else fx.smokes.add(e.pos);
         break;
       }
       case 'blind': if (e.player === me) { audio.play('ring', null, Math.min(0.9, e.dur / 4)); audio.deafen(e.dur * 0.8); } break;
@@ -677,6 +691,7 @@ export class ClientGame {
     const { hud, audio } = this.d, n = this.net!, m = n.match, now = this.time, mine = this.team();
     if (what === 'live') { hud.announce(now, 'Go', mine === 'T' ? 'Plant the bomb at A or B' : 'Defend the bomb sites', mine, 2); audio.play('sting:start', null, 0.3); }
     else if (what === 'half') hud.announce(now, 'Half time', 'Teams switch sides', '', 5);
+    else if (what === 'overtime') hud.announce(now, 'Overtime', 'Sides switch every round. Two rounds ahead wins', '', 5);
     else if (what === 'end') {
       // The match message with the reason follows this event.
       setTimeout(() => {
@@ -693,6 +708,9 @@ export class ClientGame {
   private present(dt: number, alpha: number): void {
     const n = this.net!, m = n.match!, s = n.snap!, { hud, camera, viewmodel, fx, audio, input, atmosphere } = this.d;
     const c = n.core, mv = c.move, a = c.armory, alive = n.alive, t = n.time;
+    const extra = m.mode === 'tdm' && m.phase === 'live' && !m.waiting && t >= m.endsAt;
+    if (extra && !this.extra) hud.announce(this.time, 'Next kill wins', 'Level when the time ran out', '', 4);
+    this.extra = extra;
     if (this.wasAlive && !alive) { this.deathAt = this.time; hud.buy.show(false); hud.menu.close(); this.torch.enabled = false; }
     this.wasAlive = alive;
 
@@ -782,10 +800,10 @@ export class ClientGame {
     const vx = eyes ? eyes.view.vx : mv.vel.x, vz = eyes ? eyes.view.vz : mv.vel.z;
     const speed = Math.hypot(vx, vz), side = (vx * Math.cos(yr) - vz * Math.sin(yr)) / 250;
     viewmodel.update(dt, this.time, speed, side, eyes ? (eyes.view.flags & PF.GROUND) !== 0 : mv.onGround, eyes ? (eyes.view.flags & PF.BUSY) !== 0 : busy);
-    viewmodel.setSun(this.sunAt(x, y, z));
+    viewmodel.setLight(this.grid, x, y, z, this.sunAt(x, y, z), 1 - Math.exp(-dt * 10));
 
     // ---- world
-    atmosphere.update(fx.smokeAt({ x, y, z }));
+    atmosphere.update();
     this.presentObjects(dt, t);
     fx.update(dt);
 
@@ -855,7 +873,7 @@ export class ClientGame {
       let r = this.remotes.get(v.id);
       if (r && r.char.team !== team) { r.char.destroy(); r = undefined; }
       if (!r) {
-        r = { poseIn: 0, sawAt: 0, sunIn: 0, lookIn: this.remotes.size % 2, lag: 0, char: new Character(characters, weapons, team), step: 0, seenUntil: 0, view: v, spawnId: v.spawnId, pool: false, body: null };
+        r = { reach: 0, poseIn: 0, sawAt: 0, sunIn: 0, sun: true, lookIn: this.remotes.size % 2, lag: 0, char: new Character(characters, weapons, team), step: 0, seenUntil: 0, view: v, spawnId: v.spawnId, pool: false, body: null };
         app.root.addChild(r.char.root);
         this.remotes.set(v.id, r);
       }
@@ -864,9 +882,9 @@ export class ClientGame {
       if (alive && (r.char.dead && r.spawnId !== v.spawnId)) { r.char.revive(); r.pool = false; r.body = null; }
       if (!alive) this.drop(r);
       const body = r.body, at = body ?? v;
-      if (body) this.stepBody(body, dt);
+      if (body) this.stepBody(r, body, dt);
       if (r.spawnId !== v.spawnId) { r.spawnId = v.spawnId; r.pool = false; }
-      if (body?.rest && !r.pool && this.time - body.at > 0.5) { r.pool = true; fx.pool({ x: body.x, y: this.floor(body.x, body.y + 20, body.z), z: body.z }); }
+      if (body && r.char.lies && !r.pool && this.time - body.at > 0.5) { r.pool = true; fx.pool({ x: body.x, y: this.floor(body.x, body.y + 20, body.z), z: body.z }); }
       const gone = !!body && this.time - body.at > BODY_TIME + BODY_SINK;
       r.char.setWeapon(v.weapon);
       r.char.setProtected((v.flags & PF.PROTECTED) !== 0);
@@ -876,49 +894,68 @@ export class ClientGame {
       r.lag += dt;
       // Far soldiers are a few dozen pixels high: there every second or third picture shows a new pose, all show the new place.
       const eye = this.d.camera.entity, e = eye.getPosition(), far = Math.hypot(v.x - e.x, v.z - e.z) * (eye.camera!.fov / 74) * (1 + this.detail * 0.6);
-      if (r.char.isSeen && --r.poseIn > 0) r.char.place(at);
+      if (body) r.lag = 0;
+      else if (r.char.isSeen && --r.poseIn > 0) r.char.place(at);
       else if (r.char.isSeen || r.lag > 0.06) {
         const F = eye.forward, behind = (v.x - e.x) * F.x + (v.z - e.z) * F.z < -60;
-        r.poseIn = (behind || far > 1700 ? 3 : far > 800 ? 2 : 1) + (this.detail > 1 ? 1 : 0); r.char.update(r.lag, { x: at.x, y: at.y, z: at.z, yaw: v.yaw, pitch: v.pitch, vx: v.vx, vz: v.vz, ducked: duck, onGround: ground, busy: (v.flags & PF.BUSY) !== 0, reloading: (v.flags & PF.RELOAD) !== 0 });
+        r.poseIn = (behind || far > 1700 ? 3 : far > 800 ? 2 : 1) + (this.detail > 1 ? 1 : 0); r.char.update(r.lag, poseOf(v));
         r.lag = 0;
       }
       r.char.setEnemy(alive && !!side && team !== side);
       r.char.root.enabled = v.id !== this.shown && !gone;
-      if (--r.sunIn < 0) { r.sunIn = 6; r.char.setSun(this.sunAt(at.x, at.y + 40, at.z)); }
-      if (!body || this.time - body.at < BODY_TIME) { const y = this.floor(at.x, at.y + 20, at.z); if (this.tr.normal.y > 0.7) fx.blob(at.x, y, at.z, this.tr.normal); }
+      if (--r.sunIn < 0) { r.sunIn = 6; r.sun = this.sunAt(at.x, at.y + 40, at.z); }
+      if (r.char.isSeen) r.char.setLight(this.grid, at.x, at.y + 40, at.z, r.sun, 1 - Math.exp(-dt * 10));
+      if (!body || this.time - body.at < BODY_TIME) { const y = this.floor(at.x, at.y + 20, at.z); if (this.tr.normal.y > 0.7) this.shadow(r, at.x, y, at.z, r.sunIn === 6); }
       const sp = Math.hypot(v.vx, v.vz);
       if (alive && ground && !duck && sp > RUN_SPEED && (r.step += sp * dt) > STEP_DIST) { r.step = 0; audio.play(`step:${this.surface(v)}`, v, 1.3); }
     }
     if (this.remotes.size > this.views.length) for (const [id, r] of this.remotes) if (!this.views.some((v) => v.id === id)) { r.char.destroy(); this.remotes.delete(id); }
   }
 
-  /** Start the fall of someone who died, with part of the speed they had. */
-  private drop(r: Remote): void {
-    if (r.body) return;
-    const v = r.view;
-    r.body = { x: v.x, y: v.y, z: v.z, yaw: v.yaw, vx: v.vx * 0.5, vy: 0, vz: v.vz * 0.5, at: this.time, rest: false };
-    r.char.die(v.yaw);
+  /** The shadow on the ground: in the shape of the body when near, a soft spot when far away. */
+  private shadow(r: Remote, x: number, y: number, z: number, look: boolean): void {
+    const { fx } = this.d, n = this.tr.normal, e = this.d.camera.entity.getPosition(), d = Math.hypot(x - e.x, z - e.z), near = r.char.isSeen ? Math.max(0, Math.min(1, (SHADOW_FAR - d) / 300)) : 0;
+    if (near < 1) fx.blob(x, y, z, n, 1 - near);
+    if (!near) return;
+    this.ground.x = x; this.ground.y = y; this.ground.z = z;
+    this.slope.x = n.x; this.slope.y = n.y; this.slope.z = n.z;
+    if (look) r.reach = this.shadowReach(this.ground, this.slope);
+    r.char.rods(this.rods);
+    fx.shadows.body(this.rods, this.ground, this.slope, this.grid.sunDir, r.reach, r.char.lit, near);
   }
 
-  /** Fall to the ground and slide to a stop; after a while sink away. */
-  private stepBody(b: Body, dt: number): void {
+  /** How far the ground goes on, away from the sun, before a wall or a drop ends a shadow. */
+  private shadowReach(at: Vec3, n: Vec3): number {
+    const S = this.grid.sunDir, flat = Math.hypot(S[0], S[2]), all = Math.min(150, (76 * flat) / Math.max(0.2, S[1])), dx = -S[0] / flat, dz = -S[2] / flat;
+    let last = 0;
+    for (let d = all / 4; d <= all + 0.1; d += all / 4) {
+      const x = at.x + dx * d, z = at.z + dz * d, y = at.y - ((x - at.x) * n.x + (z - at.z) * n.z) / n.y;
+      this.from.x = at.x; this.from.y = at.y + 8; this.from.z = at.z; this.to.x = x; this.to.y = y + 8; this.to.z = z;
+      const f = this.world.trace(this.from, this.to, NONE, NONE, this.tr).fraction;
+      if (f < 1) return d * f;
+      if (Math.abs(this.floor(x, y + 8, z) - y) > 5) return last;
+      last = d;
+    }
+    return 1e4;
+  }
+
+  /** Start the fall of someone who died, with the speed they had and the push of what killed them. */
+  private drop(r: Remote, hit: Parameters<Character['die']>[2] = null): void {
+    if (r.body) return;
+    const v = r.view;
+    r.body = { x: v.x, y: v.y, z: v.z, yaw: v.yaw, at: this.time };
+    // The pose may be a few frames old, or there is none yet when joining.
+    r.char.update(Math.max(0.001, r.lag), poseOf(v));
+    r.char.die(this.world, { x: v.vx * 0.8, y: 0, z: v.vz * 0.8 }, hit);
+  }
+
+  /** Fall to the ground; after a while sink away. */
+  private stepBody(r: Remote, b: Body, dt: number): void {
+    r.char.fall(dt);
+    r.char.bodyAt(b);
+    b.y -= 6;
     const age = this.time - b.at;
-    if (age > BODY_TIME) { b.y -= (dt / BODY_SINK) * 22; return; }
-    if (b.rest) return;
-    dt = Math.min(dt, 0.05);
-    b.vy -= 800 * dt;
-    // Sideways and down one after the other, so that a wall does not hold the body up.
-    this.world.trace(put(P0, b.x, b.y + 1, b.z), put(P1, b.x + b.vx * dt, b.y + 1, b.z + b.vz * dt), BODY_MIN, BODY_MAX, this.tr);
-    if (this.tr.startSolid || this.tr.fraction < 1) b.vx = b.vz = 0;
-    if (!this.tr.startSolid) { b.x = this.tr.endPos.x; b.z = this.tr.endPos.z; }
-    this.world.trace(put(P0, b.x, b.y + 1, b.z), put(P1, b.x, b.y + b.vy * dt, b.z), BODY_MIN, BODY_MAX, this.tr);
-    if (this.tr.startSolid) { b.y = this.floor(b.x, b.y + 20, b.z); b.rest = true; return; }
-    b.y = this.tr.endPos.y;
-    if (this.tr.fraction === 1) return;
-    b.vy = 0;
-    const k = Math.exp(-dt * 7);
-    b.vx *= k; b.vz *= k;
-    if (Math.hypot(b.vx, b.vz) < 8) b.rest = true;
+    if (age > BODY_TIME) r.char.sink(((age - BODY_TIME) / BODY_SINK) * 22);
   }
 
   /** Whether any part of a player could show on screen, with room for a few frames of movement by either side. */
@@ -937,6 +974,13 @@ export class ClientGame {
     return false;
   }
 
+  /** Give a weapon in the world the light of the place where it is. */
+  private light(w: WeaponModel, x: number, y: number, z: number, k: number): void {
+    let l = this.lits.get(w);
+    if (!l) { this.lits.set(w, (l = new Lit())); l.bind(w.root); }
+    l.follow(this.grid, x, y, z, this.sunAt(x, y, z), k);
+  }
+
   private presentObjects(dt: number, t: number): void {
     const n = this.net!, m = n.match!, { weapons, app, audio } = this.d;
     for (const it of m.items) {
@@ -951,6 +995,7 @@ export class ClientGame {
       let low = Infinity;
       for (const r of w.root.findComponents('render') as pc.RenderComponent[]) for (const mi of r.meshInstances) low = Math.min(low, mi.aabb.getMin().y);
       if (Number.isFinite(low)) w.root.translate(0, it.y + 0.1 - low, 0);
+      this.light(w, it.x, it.y + 10, it.z, 1);
       this.items.set(it.id, w);
     }
     for (const [id, w] of this.items) if (!m.items.some((i) => i.id === id)) { w.root.destroy(); this.items.delete(id); }
@@ -961,6 +1006,7 @@ export class ClientGame {
       if (!w) { w = weapons.create(g.kind); app.root.addChild(w.root); this.nades.set(g.id, w); }
       const p = w.root.getPosition(), v = Math.hypot(g.x - p.x, g.y - p.y, g.z - p.z);
       w.root.setPosition(g.x, g.y, g.z);
+      this.light(w, g.x, g.y + 2, g.z, 0.3);
       if (v > 0.2) w.root.rotateLocal(dt * 700, dt * 260, 0);
     }
     for (const [id, w] of this.nades) if (!flying.some((g) => g.id === id)) { w.root.destroy(); this.nades.delete(id); }
@@ -973,7 +1019,7 @@ export class ClientGame {
       inst.setLocalEulerAngles(0, 0, 0);
       app.root.addChild(this.bombModel.root);
     }
-    if (this.bombModel) { this.bombModel.root.enabled = shown; this.bombModel.root.setPosition(b.x, b.y, b.z); }
+    if (this.bombModel) { this.bombModel.root.enabled = shown; this.bombModel.root.setPosition(b.x, b.y, b.z); if (shown) this.light(this.bombModel, b.x, b.y + 10, b.z, 0.3); }
     const l = this.bombLight.light!;
     l.intensity *= Math.exp(-dt * 9);
     if (b.state === 'planted' && m.phase === 'planted' && this.time > this.beepAt) {
@@ -995,7 +1041,7 @@ export class ClientGame {
     for (const r of this.remotes.values()) {
       const v = r.view, ally = r.char.team === mine, alive = (v.flags & PF.ALIVE) !== 0;
       if (!ally && alive) {
-        if (this.world.trace(eye, put(P1, v.x, v.y + 55, v.z), NONE, NONE, this.tr).fraction === 1) r.seenUntil = this.time + 0.5;
+        if (this.world.trace(eye, put(P1, v.x, v.y + 55, v.z), NONE, NONE, this.tr).fraction === 1 && this.d.fx.smokes.through(eye, P1) > 0.3) r.seenUntil = this.time + 0.5;
       }
       if (ally || watcher || !alive || this.time < r.seenUntil) this.dots.push({ x: v.x, z: v.z, yaw: v.yaw, kind: !alive ? 'dead' : ally ? 'ally' : 'enemy' });
       const hit = alive && (n.alive || v.id !== this.watching) ? rayVsBody(eye, f, aimAt, v, v.yaw, (v.flags & PF.DUCKED) !== 0, { t: 0, group: 'chest' }) : null;
@@ -1009,10 +1055,8 @@ export class ClientGame {
 
   /** No wall and no smoke within `dist` along a ray. */
   private clearTo(eye: Vec3, f: Vec3, dist: number): boolean {
-    const at = (d: number) => put(P1, eye.x + f.x * d, eye.y + f.y * d, eye.z + f.z * d);
-    if (this.world.trace(eye, at(dist), NONE, NONE, this.tr).fraction < 1) return false;
-    for (let d = 0; d < dist; d += 40) if (this.d.fx.smokeAt(at(d)) > 0.3) return false;
-    return true;
+    const at = put(P1, eye.x + f.x * dist, eye.y + f.y * dist, eye.z + f.z * dist);
+    return this.world.trace(eye, at, NONE, NONE, this.tr).fraction === 1 && this.d.fx.smokes.through(eye, at) > 0.3;
   }
 
   // ---------------------------------------------------------------- spectating and helpers
@@ -1083,7 +1127,7 @@ export class ClientGame {
   private attract(dt: number): void {
     const t = this.time * 0.07, v = this.map.view!, { camera, atmosphere, fx } = this.d;
     camera.update(v.pos.x + Math.sin(t) * 60, v.pos.y, v.pos.z, v.pitch, v.yaw + Math.sin(t * 0.8) * 14);
-    atmosphere.update(0);
+    atmosphere.update();
     fx.update(dt);
   }
 }

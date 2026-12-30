@@ -3,9 +3,9 @@ import { buildDevRange } from '@sandline/shared/map/dev-range.ts';
 import { RULES } from '@sandline/shared/game/rules.ts';
 import { DEFAULT_MAP, getMap, mapId, type MapId } from '@sandline/shared/map/index.ts';
 import { SettingsStore } from './settings/settings.ts';
-import { createDevice, isBuiltIn, isSoftware } from './render/device.ts';
+import { createDevice, isSoftware } from './render/device.ts';
 import { endCompression } from './render/textures.ts';
-import { setupLighting, applyQuality } from './render/scene-setup.ts';
+import { setupLighting, canvasShare } from './render/scene-setup.ts';
 import { ViewModel } from './render/viewmodel.ts';
 import { Effects } from './render/effects.ts';
 import { PostFx } from './render/post.ts';
@@ -19,7 +19,7 @@ import { FpsCamera } from './camera/fps-camera.ts';
 import { Input } from './input/input.ts';
 import { ClientGame } from './game/client-game.ts';
 import { AudioEngine } from './audio/audio-engine.ts';
-import { Governor, measureFrame, measureScreen } from './perf/governor.ts';
+import { chooseLook, Governor, measureFrame, measureScreen, type Look } from './perf/governor.ts';
 import { PerfMonitor } from './perf/perf-monitor.ts';
 import { PerfReport } from './perf/perf-report.ts';
 import { PerfPanel } from './ui/perf-panel.ts';
@@ -29,14 +29,10 @@ import { seatKey } from './net/seat-key.ts';
 import { InviteCard } from './ui/invite.ts';
 import { ChatLine } from './ui/chat-line.ts';
 import { Menu, type PlayRequest } from './ui/menu.ts';
-import { cardName, checkCompatibility, showFatal } from './ui/compat.ts';
+import { checkCompatibility, showFatal } from './ui/compat.ts';
 import { LoadingScreen } from './ui/loading.ts';
 
 const ASSETS = `${import.meta.env.BASE_URL}assets`;
-
-/** Whether this graphics card needed plain shading last time. Edge smoothing can only be chosen before the first picture, so on the first visit its name decides. */
-const WEAK = 'sandline.weak';
-const weak = (): boolean => { try { return (localStorage.getItem(WEAK) ?? (isBuiltIn(cardName) ? '1' : '0')) === '1'; } catch { return false; } };
 
 /**
  * After sleep, a driver update or a crash the graphics card forgets everything. Light and models would come back black,
@@ -66,7 +62,7 @@ async function boot(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement;
   let info;
   try {
-    info = await createDevice(canvas, store.get().gfx, store.get().quality !== 'low' && !weak());
+    info = await createDevice(canvas, store.get().gfx);
   } catch (e) {
     showFatal('Could not start the renderer', ['Neither WebGPU nor WebGL 2 could be initialised.', String(e)]);
     return;
@@ -107,7 +103,7 @@ async function boot(): Promise<void> {
   worlds.layers = [pc.LAYERID_WORLD, viewmodel.layerId];
   world.sun.light!.layers = worlds.layers;
   const fx = new Effects(app, camera.entity);
-  const atmosphere = new Atmosphere(app, camera.entity, themeOf(world.map));
+  const atmosphere = new Atmosphere(app, camera.entity);
   const post = new PostFx(app, camera.entity.camera!);
   const audio = new AudioEngine();
   const input = new Input(canvas, store.get());
@@ -210,15 +206,17 @@ async function boot(): Promise<void> {
 
   const auto = new Governor(() => {
     const s = store.get();
-    applyQuality(app, s.quality, s.resolutionScale * auto.scale);
+    // Moving the window to another screen can change how many pixels it has.
+    const share = canvasShare(app, s.quality);
     app.resizeCanvas();
+    post.apply(s.quality, share * s.resolutionScale * auto.scale, samples);
     game.setDetail(auto.detail);
   });
   /**
    * Behind the loading screen: draw the map as fast as possible and see how long one picture takes. A weak graphics card
-   * gets plain shading and fewer pixels from the first second on, instead of finding out in the first firefight.
+   * gets a cheaper picture from the first second on, instead of finding out in the first firefight.
    */
-  let plain = false, start = 1;
+  let plain = false, samples = 4;
   let tuning: Promise<void> | null = null, again = false;
   /** One measurement at a time: a slider that is being dragged asks for many, and the last one counts. */
   const tune = (): Promise<void> => {
@@ -226,23 +224,17 @@ async function boot(): Promise<void> {
     return (tuning ??= (async () => { try { while (again) { again = false; await measure(); } } finally { tuning = null; } })());
   };
   const measure = async () => {
-    const s = store.get(), before = plain, pace = await measureScreen(app), budget = Math.max(3, Math.min(9, pace * 0.6));
-    plain = s.quality === 'low';
-    start = 1;
-    worlds.setLite(plain);
-    auto.reset(1, 0, pace);
-    if (!s.autoScale) return;
-    let ms = await measureFrame(app);
-    if (!plain && ms > budget * 1.5) {
-      plain = true;
-      worlds.setLite(true);
-      ms = await measureFrame(app);
-    }
-    try { // Without edge smoothing a card looks faster than it is: only a clear lead brings it back, or it would change on every visit.
-      localStorage.setItem(WEAK, s.quality !== 'low' && (plain || (weak() && ms > budget * 0.6)) ? '1' : '0'); } catch { /* not kept */ }
-    start = Math.max(0.5, Math.min(1, Math.floor(Math.sqrt(budget / ms) * 20) / 20));
+    const s = store.get(), before = plain, low = s.quality === 'low', pace = await measureScreen(app), budget = Math.max(3, Math.min(9, pace * 0.6));
+    // Smooth edges come before fine shading: a small picture with hard edges crawls with every step.
+    const all: Look[] = [{ plain: false, samples: 4, least: 0.9 }, { plain: false, samples: 2, least: 0.85 }, { plain: true, samples: 2, least: 0.6 }, { plain: true, samples: 1, least: 0.5 }];
+    // WebGPU knows only one or four samples.
+    if (info.type === 'webgpu') { all.splice(1, 1); all[1].samples = 4; }
+    const looks = low ? all.filter((l) => l.plain) : all;
+    const show = (look: Look, scale: number) => { plain = look.plain; samples = look.samples; worlds.setLite(plain); auto.reset(scale, 0, pace); };
+    const { look, scale } = s.autoScale ? await chooseLook(looks, budget, (l, k) => { show(l, k); return measureFrame(app); }) : { look: looks[0], scale: 1 };
+    show(look, scale);
     if (plain !== before) await game.warmUp(() => {});
-    auto.reset(start, 0, pace);
+    auto.reset(scale, 0, pace);
   };
   let lastVideo = '';
   const applySettings = () => {
@@ -255,9 +247,8 @@ async function boot(): Promise<void> {
     audio.setVolume(s.volume);
     game.setSettings(s);
     lobby.setName(s.name);
-    post.applyQuality(s.quality);
     const video = `${s.quality} ${s.resolutionScale} ${s.autoScale}`;
-    if (video !== lastVideo) { lastVideo = video; if (ready) void tune(); }
+    if (video !== lastVideo) { lastVideo = video; if (ready) void tune(); else auto.reset(); }
   };
   store.onChange(applySettings);
   applySettings();
@@ -285,7 +276,7 @@ async function boot(): Promise<void> {
     if (ready && game.net && input.locked && store.get().autoScale) auto.frame(now, lastCpu, game.calm);
     if (ready && game.net && input.locked) report.frame(now, lastCpu, () => {
       const g = info.device, heap = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
-      return `${worlds.current?.map.name} ${game.room ? 'offline' : `ping ${Math.round(game.net?.rtt ?? 0)}`} | ${info.type} ${info.renderer.slice(0, 90)} | ${g.width}x${g.height} dpr ${devicePixelRatio} ${store.get().quality} sharpness ${Math.round(auto.scale * 100)}% detail ${3 - auto.detail}/3${plain ? ' plain' : ''}${heap ? ` | heap ${Math.round(heap.usedJSHeapSize / 1e6)} MB` : ''}`;
+      return `${worlds.current?.map.name} ${game.room ? 'offline' : `ping ${Math.round(game.net?.rtt ?? 0)}`} | ${info.type} ${info.renderer.slice(0, 90)} | ${g.width}x${g.height} dpr ${devicePixelRatio} ${store.get().quality} sharpness ${Math.round(auto.scale * 100)}% edges ${samples} detail ${3 - auto.detail}/3${plain ? ' plain' : ''}${heap ? ` | heap ${Math.round(heap.usedJSHeapSize / 1e6)} MB` : ''}`;
     });
     const idle = ready && !input.locked && !devNoMenu && (!game.net || !!game.room);
     app.autoRender = !idle;

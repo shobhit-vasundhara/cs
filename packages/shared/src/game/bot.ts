@@ -2,7 +2,7 @@ import { type Vec3, vec3 } from '../math/vec3.ts';
 import { Rng } from '../math/rng.ts';
 import { TICK_DT } from '../config/movement.ts';
 import { Btn, type UserCmd } from '../movement/usercmd.ts';
-import { WEAPONS, type WeaponId } from '../weapons/defs.ts';
+import { type GrenadeId, WEAPONS, type WeaponId } from '../weapons/defs.ts';
 import { RULES, type TeamId } from './rules.ts';
 import type { GameSim, SimPlayer } from './sim.ts';
 
@@ -77,6 +77,10 @@ export class BotBrain {
   private readonly lastSeen = vec3();
   private lastSeenAt = -99;
   private throwAt = -99;
+  private throwWhat: GrenadeId = 'he';
+  private readonly throwTo = vec3();
+  /** One smoke each round, for the bomb site. */
+  private smoked = false;
   private side = 0;
   private readonly salt: number;
   private readonly eye = vec3();
@@ -95,6 +99,7 @@ export class BotBrain {
     this.holdUntil = 0;
     this.lastSeenAt = -99;
     this.throwAt = -99;
+    this.smoked = false;
     this.side = this.rng.next();
   }
 
@@ -119,6 +124,7 @@ export class BotBrain {
     if (me.team === 'CT' && me.money > 800) sim.buy(me, 'kit');
     if (me.money > 700 && this.rng.next() < 0.6) sim.buy(me, 'he');
     if (me.money > 700 && this.rng.next() < 0.5) sim.buy(me, 'flash');
+    if (me.money > 900 && this.rng.next() < 0.4) sim.buy(me, 'smoke');
   }
 
   think(sim: GameSim, me: SimPlayer, cmd: UserCmd): void {
@@ -154,10 +160,8 @@ export class BotBrain {
       me.yaw = approachAngle(me.yaw, look, skill.turnSpeed * 0.6 * TICK_DT);
       me.pitch = approach(me.pitch, pitch, 120 * TICK_DT);
       // Lost sight of someone nearby: consider a grenade over the corner.
-      if (this.target < 0 && t > this.lastSeenAt + 0.5 && t < this.lastSeenAt + 0.6 && a.slots[3] && this.rng.next() < 0.25) {
-        this.throwAt = t;
-        cmd.slot = 3;
-      }
+      if (this.target < 0 && t > this.lastSeenAt + 0.5 && t < this.lastSeenAt + 0.6 && a.nades[0] + a.nades[1] > 0 && this.rng.next() < 0.25) this.ready(cmd, a.nades[0] ? 'he' : 'flash', this.lastSeen, t);
+      else this.cover(sim, me, cmd, t);
     }
     cmd.yaw = me.yaw;
     cmd.pitch = me.pitch;
@@ -223,11 +227,33 @@ export class BotBrain {
     this.wobPitch = this.rng.range(-0.5, 0.5) * skill.wobble;
   }
 
+  private ready(cmd: UserCmd, what: GrenadeId, at: Vec3, t: number): void {
+    this.throwWhat = what;
+    this.throwTo.x = at.x; this.throwTo.y = at.y; this.throwTo.z = at.z;
+    this.throwAt = t;
+    cmd.slot = 3;
+  }
+
+  /** Smoke on the bomb site before planting or defusing there, when it is in view and not covered yet. */
+  private cover(sim: GameSim, me: SimPlayer, cmd: UserCmd, t: number): void {
+    const m = sim.match, b = m.bomb, a = me.armory;
+    if (this.smoked || !a.nades[2] || m.mode !== 'bomb' || (sim.tick + me.id) % 15) return;
+    if (!(m.phase === 'planted' && me.team === 'CT') && !(m.phase === 'live' && me.team === 'T' && b.state === 'carried')) return;
+    const z = sim.map.bombsites![sim.plan], at = m.phase === 'planted' ? vec3(b.x, b.y, b.z) : vec3((z.min.x + z.max.x) / 2, z.min.y, (z.min.z + z.max.z) / 2), d = dist(me.move.pos, at);
+    if (d < 220 || d > 540 || sim.smokes.some((s) => dist(s.pos, at) < 200) || !sim.canSee(sim.eyePos(me, this.eye), vec3(at.x, at.y + 40, at.z))) return;
+    this.smoked = true;
+    this.ready(cmd, 'smoke', at, t);
+  }
+
   private throwNade(sim: GameSim, me: SimPlayer, cmd: UserCmd, skill: Skill): void {
-    const d = dist(me.move.pos, this.lastSeen);
-    me.yaw = approachAngle(me.yaw, yawTo(me.move.pos, this.lastSeen), skill.turnSpeed * TICK_DT);
-    me.pitch = approach(me.pitch, clamp(d / 45, 5, 35), 200 * TICK_DT);
-    if (sim.time > this.throwAt + 0.65 && sim.time < this.throwAt + 0.95) cmd.buttons |= Btn.ATTACK;
+    // Another kind lies on top: go on to the next.
+    if (me.armory.slots[3]!.id !== this.throwWhat && !me.armory.primed) { if (sim.tick % 6 === 0) cmd.slot = 3; this.throwAt = sim.time; return; }
+    const d = dist(me.move.pos, this.throwTo);
+    me.yaw = approachAngle(me.yaw, yawTo(me.move.pos, this.throwTo), skill.turnSpeed * TICK_DT);
+    // Smoke is tossed underhand, which lands 200 to 520 units away: about 400 when held level.
+    const toss = this.throwWhat === 'smoke', pitch = toss ? clamp((d - 409) / (d < 409 ? 5.5 : 3.8), -38, 30) : clamp(d / 45, 5, 35);
+    me.pitch = approach(me.pitch, pitch, 200 * TICK_DT);
+    if (sim.time > this.throwAt + 0.65 && sim.time < this.throwAt + 0.95) cmd.buttons |= toss ? Btn.ATTACK2 : Btn.ATTACK;
   }
 
   /** Decide where to go; returns true while walking. */

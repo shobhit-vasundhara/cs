@@ -49,6 +49,8 @@ export class NavGrid {
   }
 
   get size(): number { return this.pos.length; }
+  /** Every spot where somebody can stand. */
+  get spots(): readonly Vec3[] { return this.pos; }
 
   /** Node on the floor below (cx, y, cz), made if there is none yet; -1 where nobody can stand. */
   private add(cx: number, cz: number, y: number): number {

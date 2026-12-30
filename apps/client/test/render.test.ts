@@ -5,11 +5,11 @@ import { gunzipSync } from 'node:zlib';
 import { getMap, MAPS } from '@sandline/shared/map/index.ts';
 import { encode } from '../src/render/bc.ts';
 import { buildDecor } from '../src/render/decor.ts';
+import { GRID_BYTES } from '../src/render/light-grid.ts';
 import { filter, Lightmap, unfilter } from '../src/render/lightmap.ts';
 import { buildMapEntity } from '../src/render/map-mesh.ts';
-import { Governor } from '../src/perf/governor.ts';
+import { chooseLook, Governor } from '../src/perf/governor.ts';
 import { PerfReport } from '../src/perf/perf-report.ts';
-import { isBuiltIn } from '../src/render/device.ts';
 
 for (const { id } of MAPS) test(`${id}: the baked light belongs to the current map (if not: npm run bake)`, () => {
   const map = getMap(id), light = new Lightmap(map.sunDir), none = null as never;
@@ -19,6 +19,9 @@ for (const { id } of MAPS) test(`${id}: the baked light belongs to the current m
   const file = gunzipSync(readFileSync(new URL(`../public/assets/light/${map.name}.lm`, import.meta.url)));
   assert.deepEqual([file.readUInt32LE(0), file.readUInt32LE(4), file.readUInt32LE(8)], [light.key(), light.width, light.height]);
   assert.equal(file.length, 12 + light.width * light.height * 4);
+  const grid = gunzipSync(readFileSync(new URL(`../public/assets/light/${map.name}.lp`, import.meta.url)));
+  assert.equal(grid.readUInt32LE(0), light.key());
+  assert.equal(grid.length, 32 + [4, 8, 12].reduce((n, i) => n * grid.readUInt32LE(i), GRID_BYTES));
 });
 
 test('lightmap channels survive packing', () => {
@@ -66,17 +69,22 @@ test('the governor gets back to the pace of the screen and stays there', () => {
   assert.ok(fight.g.scale > 0.95, `back to sharp after a fight: ${fight.g.scale}`);
 });
 
+test('the start picks the best look that a computer can draw', async () => {
+  const looks = [{ plain: false, samples: 4, least: 0.9 }, { plain: false, samples: 2, least: 0.85 }, { plain: true, samples: 2, least: 0.6 }, { plain: true, samples: 1, least: 0.5 }];
+  const pick = (gpu: number, other: number) => chooseLook(looks, 9, async (l, k) => other + gpu * (l.plain ? 0.6 : 1) * (1 + l.samples * 0.1) * k * k);
+  assert.deepEqual(await pick(3, 1), { look: looks[0], scale: 1 });
+  assert.deepEqual(await pick(2, 12), { look: looks[0], scale: 1 }, 'a busy processor does not make the picture blurry');
+  const laptop = await pick(16, 2), old = await pick(60, 3);
+  assert.ok(laptop.look === looks[2] && laptop.scale > 0.7, `built-in graphics: ${JSON.stringify(laptop)}`);
+  assert.deepEqual(old, { look: looks[3], scale: 0.5 });
+  // So slow that the times are noise, and half the pixels seem to cost as much as all of them.
+  assert.deepEqual(await chooseLook(looks, 9, async (_, k) => (k < 1 ? 340 : 320)), { look: looks[3], scale: 0.5 });
+});
+
 test('the performance line counts late frames and leaves out breaks', () => {
   const lines: string[] = [], r = new PerfReport((t) => lines.push(t));
   let t = 0;
   for (let i = 0; i < 800; i++) { t += i === 300 ? 60_000 : i % 100 === 50 ? 100 : 20; r.frame(t, 5, () => 'about'); }
   assert.equal(lines.length, 1);
   assert.match(lines[0], /^48 fps, usual 20 ms, p99 (20|100), worst 100, late (1\.\d|0\.9)%, script 5\.0 ms \| about$/);
-});
-
-test('graphics cards built into the processor are told from real ones', () => {
-  const D = (n: string) => `ANGLE (X, ${n} (0x00001234) Direct3D11 vs_5_0 ps_5_0, D3D11)`;
-  for (const n of ['Intel(R) UHD Graphics 620', 'Intel(R) HD Graphics 4000', 'Intel(R) Iris(R) Xe Graphics', 'AMD Radeon(TM) Graphics', 'AMD Radeon(TM) Vega 8 Graphics']) assert.ok(isBuiltIn(D(n)), n);
-  for (const n of ['NVIDIA GeForce GTX 1650', 'AMD Radeon RX 6600', 'Radeon RX Vega 64', 'Intel(R) Arc(TM) A750 Graphics']) assert.ok(!isBuiltIn(D(n)), n);
-  assert.ok(!isBuiltIn('ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)'));
 });
