@@ -249,6 +249,7 @@ export class GameSim {
     p.move.pos.y += 0.25;
     p.move.vel.x = p.move.vel.y = p.move.vel.z = 0;
     p.move.ducked = p.move.inDuck = false;
+    p.move.duckElapsed = 0;
     p.move.stamina = 0;
     p.yaw = sp.yaw;
     p.pitch = 0;

@@ -142,6 +142,31 @@ test('crouch tunnel: standing blocked, ducked passes, cannot stand inside', () =
   assert.ok(duck.s.ducked, 'must stay ducked under roof');
 });
 
+test('eyes move smoothly when crouching, standing up and changing one\'s mind, on the ground and in the air', () => {
+  const t = setup();
+  const height = () => t.s.eyeHeight;
+  let last = 64;
+  /** Largest step of the eyes in one tick, apart from the fall or jump itself. */
+  const watch = (ticks: number, buttons: number): number => {
+    let most = 0;
+    for (let i = 0; i < ticks; i++) {
+      t.run(1, (c) => { c.buttons = buttons; });
+      const eye = t.s.pos.y + height();
+      most = Math.max(most, Math.abs(eye - last) - Math.abs(t.s.vel.y) * TICK_DT);
+      last = eye;
+    }
+    return most;
+  };
+  assert.ok(watch(40, Btn.DUCK) < 7 && height() === 30, `down ${height()}`);
+  assert.ok(watch(3, 0) < 7 && height() > 30 && height() < 60, `coming up ${height()}`);
+  assert.ok(watch(4, Btn.DUCK) < 7, 'down again half way');
+  assert.ok(watch(30, 0) < 7 && height() === 64, `up ${height()}`);
+  assert.ok(watch(6, Btn.JUMP) < 9 && !t.s.onGround);
+  assert.ok(watch(10, Btn.DUCK) < 9 && t.s.ducked && height() === 30, `air ${height()}`);
+  assert.ok(watch(4, 0) < 9, 'up in the air');
+  assert.ok(watch(90, 0) < 9 && t.s.onGround && height() === 64, `landed ${height()}`);
+});
+
 test('crouch-jump clears a 56 crate, standing jump does not', () => {
   const attempt = (duck: boolean) => {
     const t = setup([boxBrush(48, 0, -64, 2000, 56, 64, 'crate')]);

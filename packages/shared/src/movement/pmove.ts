@@ -18,7 +18,7 @@ export interface PlayerMoveState {
   ducked: boolean;
   /** Duck button held and transition in progress (still standing hull). */
   inDuck: boolean;
-  /** Seconds since duck transition started. */
+  /** How far the eyes are down, as seconds of the way: 0 is standing, `duckTime` is all the way down. */
   duckElapsed: number;
   /** CS jump stamina, ms. */
   stamina: number;
@@ -197,10 +197,8 @@ export class PlayerMover {
     const s = this.s;
     const held = (cmd.buttons & Btn.DUCK) !== 0;
     if (held) {
-      if (!s.ducked && !s.inDuck && pressed & Btn.DUCK) {
-        s.inDuck = true;
-        s.duckElapsed = 0;
-      }
+      // Someone still coming up goes down from there.
+      if (!s.ducked && !s.inDuck && pressed & Btn.DUCK) s.inDuck = true;
       if (s.inDuck) {
         s.duckElapsed += this.dt;
         if (s.duckElapsed >= MOVEMENT.duckTime || !s.onGround) this.finishDuck();
@@ -208,6 +206,8 @@ export class PlayerMover {
     } else if (s.ducked || s.inDuck) {
       this.tryUnduck();
     }
+    if (s.ducked) s.duckElapsed = Math.min(MOVEMENT.duckTime, s.duckElapsed + (this.dt * MOVEMENT.duckTime) / MOVEMENT.airDuckTime);
+    else if (!s.inDuck) s.duckElapsed = Math.max(0, s.duckElapsed - (this.dt * MOVEMENT.duckTime) / MOVEMENT.standTime);
   }
 
   private finishDuck(): void {
@@ -218,6 +218,7 @@ export class PlayerMover {
       // Mid-air duck keeps the hull centre fixed, so feet rise by half the
       // height difference (GoldSrc duck-jump behaviour).
       s.pos.y += AIR_DUCK_OFFSET;
+      this.shiftEye(-AIR_DUCK_OFFSET);
     }
     this.categorize();
   }
@@ -227,7 +228,6 @@ export class PlayerMover {
     if (!s.ducked) {
       // Released before the duck finished: hull never changed.
       s.inDuck = false;
-      s.duckElapsed = 0;
       return;
     }
     const test = copy(this.tmp, s.pos);
@@ -236,18 +236,20 @@ export class PlayerMover {
     copy(s.pos, test);
     s.ducked = false;
     s.inDuck = false;
-    s.duckElapsed = 0;
+    if (!s.onGround) this.shiftEye(AIR_DUCK_OFFSET);
     this.categorize();
   }
 
   private updateEye(): void {
-    const s = this.s;
-    if (s.ducked) s.eyeHeight = H.duckEye;
-    else if (s.inDuck) {
-      const t = Math.min(1, s.duckElapsed / MOVEMENT.duckTime);
-      const sp = t * t * (3 - 2 * t); // smoothstep, like HL's spline
-      s.eyeHeight = H.standEye + (H.duckEye - H.standEye) * sp;
-    } else s.eyeHeight = H.standEye;
+    const t = Math.min(1, this.s.duckElapsed / MOVEMENT.duckTime);
+    this.s.eyeHeight = H.standEye + (H.duckEye - H.standEye) * t * t * (3 - 2 * t); // smoothstep, like HL's spline
+  }
+
+  /** The feet were moved: keep the eyes where they are in the world, and let them go on from there. */
+  private shiftEye(by: number): void {
+    const t = Math.min(1, this.s.duckElapsed / MOVEMENT.duckTime), down = t * t * (3 - 2 * t) - by / (H.standEye - H.duckEye), k = Math.max(0, Math.min(1, down));
+    // The smoothstep the other way round.
+    this.s.duckElapsed = (0.5 - Math.sin(Math.asin(1 - 2 * k) / 3)) * MOVEMENT.duckTime;
   }
 
   private categorize(): void {

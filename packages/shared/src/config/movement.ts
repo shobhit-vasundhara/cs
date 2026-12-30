@@ -27,6 +27,10 @@ export const MOVEMENT = {
   duckMultiplier: 0.333,
   /** Time to complete a ground duck. */
   duckTime: 0.4,
+  /** Time for the eyes to come up again. The body stands at once, so nobody is held back by it. */
+  standTime: 0.2,
+  /** Time for the eyes to go all the way down when ducking in the air, where the body is small at once. */
+  airDuckTime: 0.15,
 
   /** Jump reaches this height (u) in still conditions. */
   jumpHeight: 45,
