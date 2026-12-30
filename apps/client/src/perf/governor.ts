@@ -126,21 +126,29 @@ export interface Look { lite: 0 | 1 | 2; samples: number; least: number }
 
 /** The best look that this computer can draw within `budget` ms, and with how many of its pixels. `looks`: best first. */
 export async function chooseLook(looks: Look[], budget: number, measure: (look: Look, scale: number) => Promise<number>): Promise<{ look: Look; scale: number }> {
+  let better: Look | null = null;
+  // A card that was asleep or still busy is slow in its first tests and gets faster with each. So before settling for less,
+  // ask once more for the look before it, and take that when it is quick enough now or costs hardly more.
+  const settle = async (look: Look, scale: number, ms: number) => {
+    if (better && scale === 1 && await measure(better, 1) <= Math.max(budget, ms * 1.15)) return { look: better, scale: 1 };
+    return { look, scale };
+  };
   for (const look of looks) {
     let whole = await measure(look, 1);
-    if (whole <= budget) return { look, scale: 1 };
+    if (whole <= budget) return settle(look, 1, whole);
     // Far too slow for this look with any number of its pixels, and times that long say little about what a pixel costs.
-    if (whole > budget * 4) continue;
+    if (whole > budget * 4) { better = null; continue; }
     // With half the width and height a quarter of the pixels is left. What does not get faster with that is the work of
     // the processor, or another program that keeps the computer busy: a blurry picture would not help against it.
     let part = await measure(look, 0.5);
     // Fewer pixels cannot take longer: something else held the computer up. Believe the better of two tries.
     if (part > whole * 1.15) { part = Math.min(part, await measure(look, 0.5)); whole = Math.min(whole, await measure(look, 1)); }
-    if (whole <= budget) return { look, scale: 1 };
-    if (part > whole * 1.15) continue;
+    if (whole <= budget) return settle(look, 1, whole);
+    if (part > whole * 1.15) { better = look; continue; }
     const pixels = Math.max(0.01, (whole - part) * 4 / 3), room = Math.max(budget * 0.4, budget - (whole - pixels));
     const scale = Math.min(1, Math.floor(Math.sqrt(room / pixels) * 20) / 20);
-    if (scale >= look.least) return { look, scale };
+    if (scale >= look.least) return settle(look, scale, whole);
+    better = look;
   }
   const look = looks[looks.length - 1];
   return { look, scale: look.least };
@@ -165,22 +173,37 @@ export async function measureScreen(app: pc.AppBase): Promise<number> {
   return Math.max(1000 / 500, Math.min(1000 / 60, t.sort((a, b) => a - b)[t.length >> 1]));
 }
 
+/** Wait until everything that was drawn is really done. */
+async function finish(app: pc.AppBase): Promise<void> {
+  const device = app.graphicsDevice, gpu = (device as unknown as { wgpu?: { queue: { onSubmittedWorkDone(): Promise<void> } } }).wgpu, gl = (device as unknown as { gl?: WebGL2RenderingContext }).gl;
+  if (gpu) await gpu.queue.onSubmittedWorkDone();
+  else if (gl) {
+    // Reading a pixel back makes the browser wait until everything is drawn. It has to come from the canvas: with smooth
+    // edges the engine draws into a buffer of its own, reading that one is an error, and an error does not wait.
+    const was = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, was);
+  }
+}
+
+/** Draw until the pictures stop getting faster: a graphics card that did little for a while needs up to a second to wake up. */
+export async function wakeUp(app: pc.AppBase): Promise<void> {
+  const from = performance.now();
+  for (let best = Infinity, calm = 0; calm < 2 && performance.now() - from < 1200;) {
+    const at = performance.now();
+    let i = 0;
+    do { app.render(); await finish(app); } while (++i < 8 && performance.now() - at < 150);
+    const ms = (performance.now() - at) / i;
+    calm = ms > best * 0.93 ? calm + 1 : 0;
+    best = Math.min(best, ms);
+  }
+}
+
 /** Milliseconds the machine needs for one picture of what the camera sees now, drawn as fast as it can. */
 export async function measureFrame(app: pc.AppBase): Promise<number> {
-  const device = app.graphicsDevice, gpu = (device as unknown as { wgpu?: { queue: { onSubmittedWorkDone(): Promise<void> } } }).wgpu, gl = (device as unknown as { gl?: WebGL2RenderingContext }).gl;
-  const finish = async () => {
-    if (gpu) await gpu.queue.onSubmittedWorkDone();
-    else if (gl) {
-      // Reading a pixel back makes the browser wait until everything is drawn. It has to come from the canvas: with smooth
-      // edges the engine draws into a buffer of its own, reading that one is an error, and an error does not wait.
-      const was = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
-      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, was);
-    }
-  };
   app.render();
-  await finish();
+  await finish(app);
   let best = Infinity;
   const from = performance.now();
   // The fastest of a few rounds: anything else the computer does only ever adds time.
@@ -189,7 +212,7 @@ export async function measureFrame(app: pc.AppBase): Promise<number> {
     const at = performance.now(), n = best > 30 && round ? 1 : 4;
     // One at a time: a picture that is drawn over at once may never be drawn at all.
     let i = 0;
-    do { app.render(); await finish(); } while (++i < n && performance.now() - at < 120);
+    do { app.render(); await finish(app); } while (++i < n && performance.now() - at < 120);
     best = Math.min(best, (performance.now() - at) / i);
   }
   return best;

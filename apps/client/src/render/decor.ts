@@ -7,7 +7,7 @@ import { dressOffice, officeMaterials } from './decor-office.ts';
 import { buildBackdrop } from './backdrop.ts';
 import { Glow } from './glow.ts';
 import { themeOf } from './themes.ts';
-import { CHUNK } from './map-mesh.ts';
+import { chunkOf, squareOf } from './map-mesh.ts';
 import { CollisionWorld, createTrace } from '@sandline/shared/physics/world.ts';
 import { type Lightmap, MASK_BAKED, pinUnlit, setSunlit } from './lightmap.ts';
 import { vec3 } from '@sandline/shared/math/vec3.ts';
@@ -31,7 +31,9 @@ export class Batcher {
   readonly groups = new Map<string, Group>();
   private readonly texScale: (mat: string) => number;
   private readonly light: Lightmap;
-  constructor(texScale: (mat: string) => number, light: Lightmap) {
+  private readonly side: number;
+  constructor(texScale: (mat: string) => number, light: Lightmap, side: number) {
+    this.side = side;
     this.light = light;
     this.texScale = texScale;
   }
@@ -44,7 +46,7 @@ export class Batcher {
 
   /** Planar quad (CCW from outside), world-planar UVs on its dominant axis. */
   quad(mat: string, a: pc.Vec3, b: pc.Vec3, c: pc.Vec3, d: pc.Vec3): void {
-    const g = this.g(`${mat}|${Math.floor((a.x + c.x) / 2 / CHUNK)},${Math.floor((a.z + c.z) / 2 / CHUNK)}`);
+    const g = this.g(`${mat}|${squareOf(this.side, (a.x + c.x) / 2, (a.z + c.z) / 2)}`);
     const n = new pc.Vec3().cross(b.clone().sub(a), c.clone().sub(a)).normalize();
     const ts = this.texScale(mat);
     const base = g.pos.length / 3;
@@ -64,7 +66,7 @@ export class Batcher {
 
   /** Piece of a curved surface with its own direction at each corner; `uv` overrides the flat mapping. */
   patch(mat: string, p: pc.Vec3[], n: pc.Vec3[], uv?: readonly (readonly [number, number])[]): void {
-    const [a, b, c, d] = p, g = this.g(`${mat}|${Math.floor((a.x + c.x) / 2 / CHUNK)},${Math.floor((a.z + c.z) / 2 / CHUNK)}`), base = g.pos.length / 3, ts = this.texScale(mat);
+    const [a, b, c, d] = p, g = this.g(`${mat}|${squareOf(this.side, (a.x + c.x) / 2, (a.z + c.z) / 2)}`), base = g.pos.length / 3, ts = this.texScale(mat);
     const f = new pc.Vec3().cross(c.clone().sub(a), d.clone().sub(b)), ax = Math.abs(f.x), ay = Math.abs(f.y), az = Math.abs(f.z);
     p.forEach((v, i) => {
       g.pos.push(v.x, v.y, v.z); g.nrm.push(n[i].x, n[i].y, n[i].z);
@@ -78,7 +80,7 @@ export class Batcher {
 
   /** Curved surface as rows of points that its faces share, which takes a fraction of the memory of `patch`. Without `uv` the picture follows the surface. */
   grid(mat: string, p: pc.Vec3[][], n: pc.Vec3[][], uv?: (readonly [number, number])[][]): void {
-    const h = p.length, w = p[0].length, mid = p[h >> 1][w >> 1], g = this.g(`${mat}|${Math.floor(mid.x / CHUNK)},${Math.floor(mid.z / CHUNK)}`), base = g.pos.length / 3, ts = this.texScale(mat);
+    const h = p.length, w = p[0].length, mid = p[h >> 1][w >> 1], g = this.g(`${mat}|${squareOf(this.side, mid.x, mid.z)}`), base = g.pos.length / 3, ts = this.texScale(mat);
     const along = (at: (i: number) => pc.Vec3, k: number) => { const out = [0]; for (let i = 1; i < k; i++) out.push(out[i - 1] + at(i).distance(at(i - 1)) / ts); return out; };
     const S = along((i) => p[h >> 1][i], w), T = along((j) => p[j][w >> 1], h), V = (q: pc.Vec3) => vec3(q.x, q.y, q.z);
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
@@ -174,7 +176,7 @@ export function buildDecor(
   const tr = createTrace();
   const zero = vec3(), ground = groundAt(map);
   const solid = (x: number, y: number, z: number) => world.testPosition(vec3(x, y, z), zero, zero, tr);
-  const B = new Batcher((m) => (m.startsWith('cloth') || m.startsWith('o:') || PLAIN.has(m) ? 64 : texScale(m === 'drift' ? 'sand' : m)), light);
+  const B = new Batcher((m) => (m.startsWith('cloth') || m.startsWith('o:') || PLAIN.has(m) ? 64 : texScale(m === 'drift' ? 'sand' : m)), light, chunkOf(map));
 
   const look = themeOf(map), G = new Glow(light);
   buildBackdrop(G, map, look);

@@ -21,7 +21,7 @@ import { ClientGame } from './game/client-game.ts';
 import { AudioEngine } from './audio/audio-engine.ts';
 import { isWeak, rememberWeak } from './perf/weak.ts';
 import type { Lite } from './render/lite.ts';
-import { chooseLook, Governor, measureFrame, measureScreen, type Look } from './perf/governor.ts';
+import { chooseLook, Governor, measureFrame, measureScreen, wakeUp, type Look } from './perf/governor.ts';
 import { PerfMonitor } from './perf/perf-monitor.ts';
 import { PerfReport } from './perf/perf-report.ts';
 import { FreezeWatch, GameLog, watchCrash, watchErrors } from './perf/game-log.ts';
@@ -272,6 +272,7 @@ async function boot(): Promise<void> {
     const show = (look: Look, scale: number) => { lite = look.lite; samples = look.samples; worlds.setLite(lite); fx.smokes.lite = lite > 0; auto.reset(scale, 0, pace); };
     const name = (l: Look) => `${STYLE[l.lite]} ${l.samples}x`, tried: string[] = [];
     let first = 0;
+    if (s.autoScale) { show((weak ? plain : looks)[0], 1); await wakeUp(app); }
     const time = async (l: Look, k: number) => { show(l, k); const ms = await measureFrame(app); first ||= ms; tried.push(`${name(l)} ${k * 100}% ${ms.toFixed(1)} ms`); return ms; };
     let best = s.autoScale ? await chooseLook(weak ? plain : looks, budget, time) : { look: looks[0], scale: 1 };
     // Taken for weak, but it has plenty of time left: see what else it can do.
@@ -312,7 +313,7 @@ async function boot(): Promise<void> {
   };
   const about = () => {
     const g = info.device;
-    return `${worlds.current?.map.name} ${game.room ? 'offline' : `ping ${Math.round(game.net?.rtt ?? 0)}`} | ${info.type} ${info.renderer.slice(0, 90)} | ${g.width}x${g.height} dpr ${devicePixelRatio} ${store.get().quality} sharpness ${Math.round(auto.scale * 100)}% edges ${samples} detail ${3 - auto.detail}/3${lite ? ` ${STYLE[lite]}` : ''} | ${memory()}`;
+    return `${worlds.current?.map.name} ${game.room ? 'offline' : `ping ${Math.round(game.net?.rtt ?? 0)}`} | ${info.type} ${info.renderer.slice(0, 90)} | ${g.width}x${g.height} dpr ${devicePixelRatio} ${store.get().quality} sharpness ${Math.round(auto.scale * 100)}% edges ${samples} draws ${app.stats.drawCallCount} detail ${3 - auto.detail}/3${lite ? ` ${STYLE[lite]}` : ''} | ${memory()}`;
   };
   /**
    * The page was opened with ?perftest: a short match between bots on the map in the address, or else the last one played,

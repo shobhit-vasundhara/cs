@@ -7,15 +7,22 @@ import { type Theme, themeOf } from './themes.ts';
 import { type Vec3, vec3 } from '@sandline/shared/math/vec3.ts';
 
 /** Side of the squares the map is cut into, so that what is out of view is not drawn and near ground hides far walls first. */
-export const CHUNK = 1536;
+const CHUNK = 1536;
+
+/**
+ * Side of the squares for this map, 0 for none. Indoors nearly every square is in view from everywhere: cutting would hide
+ * nothing and only make several times as many draw calls, which is what a slow processor or driver has least time for.
+ */
+export const chunkOf = (map: MapDef): number => (themeOf(map).indoor ? 0 : CHUNK);
+export const squareOf = (side: number, x: number, z: number): string => (side ? `${Math.floor(x / side)},${Math.floor(z / side)}` : '');
 
 /** The mesh a polygon with this centre belongs to. */
-type Pick = (x: number, z: number) => Group;
+interface Pick { (x: number, z: number): Group; side: number }
 interface Group { pos: number[]; nrm: number[]; uv: number[]; col: number[]; uv1: number[]; idx: number[] }
 
 /**
  * Turn map brushes into render meshes: one merged mesh per material and
- * CHUNK-sized square of the map, so draw calls do not grow with the brush count. UVs are world-planar on
+ * square of the map (see `chunkOf`), so draw calls do not grow with the brush count. UVs are world-planar on
  * the dominant normal axis, which keeps texel density uniform across brushes.
  *
  * Render-only detail (no effect on collision): a small per-building colour
@@ -25,14 +32,14 @@ interface Group { pos: number[]; nrm: number[]; uv: number[]; col: number[]; uv1
 export function buildMapEntity(
   app: pc.AppBase, map: MapDef, texScale: (material: string) => number, light: Lightmap,
 ): (materials: Map<string, pc.StandardMaterial>) => pc.Entity {
-  const ground = groundAt(map), look = themeOf(map), T = look.trim;
+  const ground = groundAt(map), look = themeOf(map), T = look.trim, side = chunkOf(map);
   const groups = new Map<string, Group>();
-  const group = (mat: string): Pick => (x, z) => {
-    const key = `${mat}|${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
+  const group = (mat: string): Pick => Object.assign((x: number, z: number) => {
+    const key = `${mat}|${squareOf(side, x, z)}`;
     let g = groups.get(key);
     if (!g) groups.set(key, (g = { pos: [], nrm: [], uv: [], col: [], uv1: [], idx: [] }));
     return g;
-  };
+  }, { side });
 
   let n = 0;
   for (const brush of map.brushes) {
@@ -140,7 +147,7 @@ function addPolygon(pick: Pick, verts: Vec3[], face: BrushFace, ts: number, tint
   const n = face.normal;
   const chart = light.chart(verts, n);
   // Long faces are cut at the chunk borders; the pieces share one chart, so no seam shows in the light.
-  for (const row of slice(verts, 'x')) for (const piece of slice(row, 'z')) addPiece(pick, piece, n, ts, tint, light, chart);
+  for (const row of slice(verts, 'x', pick.side)) for (const piece of slice(row, 'z', pick.side)) addPiece(pick, piece, n, ts, tint, light, chart);
 }
 
 function addPiece(pick: Pick, verts: Vec3[], n: Vec3, ts: number, tint: number, light: Lightmap, chart: Chart): void {
@@ -163,12 +170,13 @@ function addPiece(pick: Pick, verts: Vec3[], n: Vec3, ts: number, tint: number, 
 }
 
 /** Cut a convex polygon at every chunk border along one axis. */
-function slice(verts: Vec3[], k: 'x' | 'z'): Vec3[][] {
+function slice(verts: Vec3[], k: 'x' | 'z', side: number): Vec3[][] {
+  if (!side) return [verts];
   let lo = Infinity, hi = -Infinity;
   for (const v of verts) { lo = Math.min(lo, v[k]); hi = Math.max(hi, v[k]); }
   const out: Vec3[][] = [];
   let rest = verts;
-  for (let at = (Math.floor(lo / CHUNK + 1e-6) + 1) * CHUNK; at < hi - 0.01; at += CHUNK) {
+  for (let at = (Math.floor(lo / side + 1e-6) + 1) * side; at < hi - 0.01; at += side) {
     const [below, above] = clip(rest, k, at);
     if (below.length >= 3) out.push(below);
     rest = above;

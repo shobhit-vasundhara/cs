@@ -27,9 +27,9 @@ export class Screen {
     this.camera = camera;
     this.tex = d.scope.resolve('uPicture');
     this.dim = d.scope.resolve('uPictureSize');
-    this.shaders = [0, 1].map((k) => pc.ShaderUtils.createShader(d, {
+    this.shaders = [[COPY_GLSL, COPY_WGSL], [STRETCH_GLSL, STRETCH_WGSL], [SMOOTH_GLSL, SMOOTH_WGSL]].map(([glsl, wgsl], k) => pc.ShaderUtils.createShader(d, {
       uniqueName: `Screen${k}`, attributes: { aPosition: pc.SEMANTIC_POSITION }, vertexChunk: 'quadVS',
-      fragmentGLSL: k ? STRETCH_GLSL : COPY_GLSL, fragmentWGSL: k ? STRETCH_WGSL : COPY_WGSL,
+      fragmentGLSL: glsl, fragmentWGSL: wgsl,
     }));
     const pass = this.pass = new pc.RenderPassShaderQuad(d);
     pass.name = 'Screen';
@@ -73,7 +73,8 @@ export class Screen {
   private fit(): void {
     if (!this.rt) return;
     const { width, height } = this.device, w = Math.max(4, Math.round(width * this.scale)), h = Math.max(4, Math.round(height * this.scale));
-    this.pass.shader = this.shaders[!this.soft && (w < width || h < height) ? 1 : 0];
+    // Without samples along the edges they are smoothed afterwards, which costs next to nothing and stretches as well.
+    this.pass.shader = this.shaders[this.soft ? 0 : this.samples < 2 ? 2 : w < width || h < height ? 1 : 0];
     if (this.rt.width !== w || this.rt.height !== h) this.rt.resize(w, h);
   }
 }
@@ -90,6 +91,59 @@ var uPictureSampler: sampler;
 @fragment fn fragmentMain(input: FragmentInput) -> FragmentOutput {
 	var output: FragmentOutput;
 	output.color = vec4f(textureSampleLevel(uPicture, uPictureSampler, input.uv0, 0.0).rgb, 1.0);
+	return output;
+}
+`;
+
+// Smooth edges for a picture drawn without samples (the short form of FXAA): where the brightness jumps, mix the colours
+// along the edge. Flat places leave early and stay as sharp as they were.
+const SMOOTH_GLSL = `
+varying vec2 uv0;
+uniform sampler2D uPicture;
+uniform vec4 uPictureSize;
+vec3 at(vec2 p) { return texture2DLod(uPicture, p, 0.0).rgb; }
+float bright(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+void main() {
+	vec2 px = uPictureSize.zw;
+	vec3 m = at(uv0);
+	float a = bright(at(uv0 - px)), b = bright(at(uv0 + vec2(px.x, -px.y))), c = bright(at(uv0 + vec2(-px.x, px.y))), d = bright(at(uv0 + px)), e = bright(m);
+	float low = min(e, min(min(a, b), min(c, d))), high = max(e, max(max(a, b), max(c, d)));
+	if (high - low < max(0.04, high * 0.125)) { gl_FragColor = vec4(m, 1.0); return; }
+	vec2 dir = vec2(c + d - a - b, a + c - b - d);
+	float small = max((a + b + c + d) * 0.03, 0.008);
+	dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + small), -8.0, 8.0) * px;
+	vec3 near = 0.5 * (at(uv0 - dir / 6.0) + at(uv0 + dir / 6.0)), wide = near * 0.5 + 0.25 * (at(uv0 - dir * 0.5) + at(uv0 + dir * 0.5));
+	float w = bright(wide);
+	gl_FragColor = vec4(w < low || w > high ? near : wide, 1.0);
+}
+`;
+const SMOOTH_WGSL = `
+varying uv0: vec2f;
+var uPicture: texture_2d<f32>;
+var uPictureSampler: sampler;
+uniform uPictureSize: vec4f;
+fn at(p: vec2f) -> vec3f { return textureSampleLevel(uPicture, uPictureSampler, p, 0.0).rgb; }
+fn bright(c: vec3f) -> f32 { return dot(c, vec3f(0.299, 0.587, 0.114)); }
+@fragment fn fragmentMain(input: FragmentInput) -> FragmentOutput {
+	var output: FragmentOutput;
+	let uv = input.uv0;
+	let px = uniform.uPictureSize.zw;
+	let m = at(uv);
+	let a = bright(at(uv - px));
+	let b = bright(at(uv + vec2f(px.x, -px.y)));
+	let c = bright(at(uv + vec2f(-px.x, px.y)));
+	let d = bright(at(uv + px));
+	let e = bright(m);
+	let low = min(e, min(min(a, b), min(c, d)));
+	let high = max(e, max(max(a, b), max(c, d)));
+	if (high - low < max(0.04, high * 0.125)) { output.color = vec4f(m, 1.0); return output; }
+	var dir = vec2f(c + d - a - b, a + c - b - d);
+	let small = max((a + b + c + d) * 0.03, 0.008);
+	dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + small), vec2f(-8.0), vec2f(8.0)) * px;
+	let near = 0.5 * (at(uv - dir / 6.0) + at(uv + dir / 6.0));
+	let wide = near * 0.5 + 0.25 * (at(uv - dir * 0.5) + at(uv + dir * 0.5));
+	let w = bright(wide);
+	output.color = vec4f(select(wide, near, w < low || w > high), 1.0);
 	return output;
 }
 `;

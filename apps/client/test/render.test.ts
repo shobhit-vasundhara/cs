@@ -86,6 +86,9 @@ test('the start picks the best look that a computer can draw', async () => {
   const small = await chooseLook(looks, 9, async (l, k) => (l === looks[1] && k < 1 && hiccup-- > 0 ? 77.7 : real[looks.indexOf(l)][k < 1 ? 1 : 0]));
   assert.equal(small.look, looks[2]);
   assert.ok(small.scale < 1);
+  // As it happened on a Radeon in an older Mac: each test was faster than the last, because the card was still waking up.
+  const times = [26.3, 17.1, 10.6, 9.3, 11], woke = await chooseLook(looks.slice(2), 9, async () => times.shift()!);
+  assert.deepEqual(woke, { look: looks[2], scale: 1 });
 });
 
 test('frames of a third of a second lower the resolution too, a single break does not', () => {
