@@ -32,6 +32,7 @@ CS movement is not rigid-body physics. It is the GoldSrc `pmove` kinematic algor
 Rapier's `KinematicCharacterController` has different step and slide semantics, so CS feel would mean fighting it.
 A custom convex-brush hull tracer (Quake `CM_TraceThroughBrush` style) has these properties:
 - Exact for brush geometry, deterministic and allocation-free.
+- Window glass is a brush marked `pane`: it stops boxes (people, grenades), while lines without size (shots, sight) pass through it.
 - Runs unchanged on the client (prediction) and the server (authority) from `packages/shared`.
 - Adds zero dependencies.
 
@@ -118,6 +119,8 @@ draw others 6 ticks in the past                events, match state and roster as
 - **Map geometry.**
   - Brushes are converted to polygons, then merged into one mesh per material and 1536 unit square of the map, drawn near to far.
   - Static, frustum culled. Sky light, one bounce of sunlight and the sun's shadows are baked by `npm run bake` (`tools/bake-light.ts`) and loaded by `render/lightmap.ts`. The same tool bakes a grid of light for players and guns (`render/light-grid.ts`). The only real-time shadows are those of players on the ground (`render/shadows.ts`).
+  - Curved furniture is laid down as grids whose faces share their points and their light (`Batcher.grid`, `Lightmap.grid`).
+  - Only one map is on the graphics card: the old one is freed before the next one loads (`Worlds.leave`).
 - **Textures** are block-compressed (BC1, BC3) in workers while loading (`render/textures.ts`), with plain RGBA as the fallback.
 - **Characters and props.** Instancing for repeated props. Players behind walls are not drawn, and animated at a quarter of the rate or less.
 - **Zero per-frame allocation** in sim, input and camera code (scratch vectors are reused). The GC is checked in a Chrome profile each phase.

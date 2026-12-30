@@ -40,7 +40,7 @@ Maps, chosen in Play Now, Create Server and Practice, or with `/map` during a ma
 - **de_foundry** is a small steelworks for close fights, half as long and wide as de_dust2. A casting hall in the middle has a door on every side and a walkway above that leads over A in the container yard. B is the boiler room; store rooms and an alley go around.
 - **de_temple** is a ruined city in the jungle. One winding lane decides B; mid, the arch and the apartments open on A.
 - **de_polar** is two snowed-in goods yards side by side under the northern lights, full of wagons, with doors between them for quick changes of site.
-- **de_office2** is the floor of a real company as one straight line, lit by lamps alone, its left and right sides alike: entry and lounge, four cabins, desk rows, and the desk shaped like a lying 8 at the end. The first cabin on the left is A, the first on the right is B.
+- **de_office2** is the floor of a real company as one straight line, lit by lamps alone, its left and right sides alike: entry and lounge, four cabins, desk rows, and the desk shaped like a lying 8 at the end. The first cabin on the left is A, the first on the right is B. Shots and sight pass through the cabins' windows; people and grenades do not.
 
 Your team is announced at spawn and carries green arrows. The score is at the top, and in detail on Tab. Enemies have a red outline, only where you can see them. While dead, or as a spectator (M, then 6), Mouse 1 and 2 switch player and Space switches between first person, third person and free camera. The free camera is not available online while your teammates are alive.
 
@@ -66,7 +66,7 @@ In a match from Play Now nobody is the host: there `/map`, `/mode`, `/restart` a
 - In the browser settings under System, "Use graphics acceleration when available" must be on.
 - Play the built game (`npm run host`), not the development server. The server warns at the start when the build is older than the source; run `npm run build` then.
 - Keep "Keep the frame rate steady" on in the video settings. It takes away pixels and effects when the computer falls behind.
-- To check a computer without playing, open `http://<address>:5290/?perftest` on it and leave the window in front for about two minutes. Bots play on every map, and the results go to the log below.
+- To check a computer without playing, open `http://<address>:5290/?perftest` on it and leave the window in front for 15 seconds after loading. Bots play on one map, and the results go to the log below. `/?perftest&map=de_office2` picks the map.
 - The server prints `[perf]` lines about every player's computer and adds them to `perf.log` next to this file (the full one becomes `perf.old.log` at 10 MB). Other players never see them. The lines are:
   - `system`: Windows version, browser, processor threads, memory, graphics card, and why WebGPU is not used. `NO GRAPHICS CARD` means that graphics acceleration is off.
   - `start`, `map`: how long loading took, and how much memory the page holds.

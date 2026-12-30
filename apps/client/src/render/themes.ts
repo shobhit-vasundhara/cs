@@ -84,8 +84,8 @@ const POLAR: Theme = {
 const OFFICE: Theme = {
   haze: new pc.Color(0.8, 0.74, 0.66), fogStart: 3500, fogEnd: 26000,
   sunColor: [1, 0.95, 0.88], sunPower: 0.4,
-  walls: new Set(['wallwhite', 'walltan']), trim: 'terrazzo', plinth: 6,
-  albedo: { marble: [0.6, 0.56, 0.49], carpet: [0.17, 0.13, 0.11], walltan: [0.38, 0.27, 0.18], ceiltan: [0.44, 0.33, 0.23] }, wallAlbedo: [0.72, 0.69, 0.62],
+  walls: new Set(['wallwhite', 'walltan']), trim: 'skirt', plinth: 5,
+  albedo: { marble: [0.5, 0.47, 0.42], carpet: [0.17, 0.13, 0.11], walltan: [0.38, 0.27, 0.18], ceiltan: [0.44, 0.33, 0.23] }, wallAlbedo: [0.72, 0.69, 0.62],
   sky: 1, skyArt: 'office', ambient: { gain: 1, fill: [0, 0, 0], ground: [0.42, 0.385, 0.34], mute: 0.2 },
   dress: 'office', indoor: true, letters: 'clean', floorLight: [0.14, 0.136, 0.127],
 };

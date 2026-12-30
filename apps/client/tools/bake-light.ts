@@ -178,14 +178,14 @@ function work(): void {
     const { w, h } = c, face = look.indoor ? 0 : dot(c.n, sun), val = new Float32Array(w * h * 4), ok = new Uint8Array(w * h);
     const cx = c.o.x + (c.u.x * (w - 1) + c.v.x * (h - 1)) / 2, cy = c.o.y + (c.u.y * (w - 1) + c.v.y * (h - 1)) / 2, cz = c.o.z + (c.u.z * (w - 1) + c.v.z * (h - 1)) / 2;
     // Only lamps that can reach some part of this face.
-    const pts = c.corners?.p ?? [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]].map(([i, j]) => vec3(c.o.x + c.u.x * i + c.v.x * j, c.o.y + c.u.y * i + c.v.y * j, c.o.z + c.u.z * i + c.v.z * j));
+    const pts = c.points?.p ?? [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]].map(([i, j]) => vec3(c.o.x + c.u.x * i + c.v.x * j, c.o.y + c.u.y * i + c.v.y * j, c.o.z + c.u.z * i + c.v.z * j));
     const lo = pts.reduce((a, q) => vec3(Math.min(a.x, q.x), Math.min(a.y, q.y), Math.min(a.z, q.z))), hi = pts.reduce((a, q) => vec3(Math.max(a.x, q.x), Math.max(a.y, q.y), Math.max(a.z, q.z)));
     const near = <T extends { pos: Vec3 }>(all: readonly T[], reach: number) => all.filter(({ pos: q }) => Math.hypot(Math.max(0, lo.x - q.x, q.x - hi.x), Math.max(0, lo.y - q.y, q.y - hi.y), Math.max(0, lo.z - q.z, q.z - hi.z)) <= reach);
     const lamps = near(map.lamps ?? [], 760), signs = near(light.lamps, glowReach);
     let n = c.n, [tx, ty] = basis(n);
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
       let x = c.o.x + c.u.x * i + c.v.x * j, y = c.o.y + c.u.y * i + c.v.y * j, z = c.o.z + c.u.z * i + c.v.z * j;
-      if (c.corners) { const q = j ? 3 - i : i, at = c.corners.p[q]; x = at.x; y = at.y; z = at.z; n = c.corners.n[q]; [tx, ty] = basis(n); }
+      if (c.points) { const q = j * w + i, at = c.points.p[q]; x = at.x; y = at.y; z = at.z; n = c.points.n[q]; [tx, ty] = basis(n); }
       // Edge texels sit on the corner itself: step a little inwards, out of the wall next to it.
       const k = Math.min(1, 1 / (Math.hypot(cx - x, cy - y, cz - z) || 1));
       x += (cx - x) * k + n.x * 0.7; y += (cy - y) * k + n.y * 0.7; z += (cz - z) * k + n.z * 0.7;
@@ -204,7 +204,7 @@ function work(): void {
         seen /= SUN_RAYS;
       }
       let r = 0, g = 0, b = 0;
-      const turn = (c.corners ? rand(x * 0.37, z * 0.41 + y) : rand(i * 7.13 + seed, j * 3.71)) * 2 * Math.PI, rays = c.small ? RAYS / 2 : RAYS;
+      const turn = (c.points ? rand(x * 0.37, z * 0.41 + y) : rand(i * 7.13 + seed, j * 3.71)) * 2 * Math.PI, rays = c.small ? RAYS / 2 : RAYS;
       for (let q = 0; q < rays; q++) {
         const u = (q + 0.5) / rays, a = q * 2.399963 + turn, s = Math.sqrt(u), t = Math.sqrt(1 - u), ca = Math.cos(a) * s, sa = Math.sin(a) * s;
         const d = vec3(tx.x * ca + ty.x * sa + n.x * t, tx.y * ca + ty.y * sa + n.y * t, tx.z * ca + ty.z * sa + n.z * t);

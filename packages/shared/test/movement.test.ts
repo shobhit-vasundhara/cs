@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CollisionWorld } from '../src/physics/world.ts';
+import { CollisionWorld, createTrace } from '../src/physics/world.ts';
 import { boxBrush, rampBrush, type Brush } from '../src/physics/brush.ts';
 import { PlayerMover, createPlayerMoveState, type PlayerMoveState } from '../src/movement/pmove.ts';
 import { Btn, createCmd, type UserCmd } from '../src/movement/usercmd.ts';
@@ -100,6 +100,17 @@ test('jump stamina penalises consecutive jumps', () => {
   for (let i = 0; i < 120 && !s.onGround; i++) run(1, (c) => { c.forward = 1; });
   run(1, (c) => { c.forward = 1; c.buttons = Btn.JUMP; });
   assert.ok(speed(s) < before * 0.95, `after 2nd jump ${speed(s)} vs ${before}`);
+});
+
+test('window glass stops people and grenades, but neither shots nor sight', () => {
+  const pane = boxBrush(-100, 0, -52, 100, 120, -48, 'glass');
+  pane.pane = true;
+  const { world, s, run } = setup([pane]);
+  run(120, (c) => { c.forward = 1; });
+  assert.ok(s.pos.z > -48, `walked through to ${s.pos.z}`);
+  const o = { x: 0, y: 0, z: 0 }, from = { x: 0, y: 60, z: 0 }, to = { x: 0, y: 60, z: -100 };
+  assert.equal(world.trace(from, to, o, o, createTrace()).fraction, 1);
+  assert.ok(world.trace(from, to, { x: -2, y: -2, z: -2 }, { x: 2, y: 2, z: 2 }, createTrace()).fraction < 1);
 });
 
 test('steps: 16 and 18 climb, 20 blocks', () => {

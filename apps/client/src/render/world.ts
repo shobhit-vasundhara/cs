@@ -12,7 +12,7 @@ import { freeProps, loadProps } from './props.ts';
 import { makeSun, setFog } from './scene-setup.ts';
 import { loadSky, makeSky, type Sky } from './sky.ts';
 import { paintSky, type SkyArt } from './sky-art.ts';
-import { dropCopies, MAPS } from './textures.ts';
+import { compressDrawn, dropCopies, MAPS } from './textures.ts';
 import { themeOf } from './themes.ts';
 
 /** Rows of each painted sky: stars need many, clouds do not. */
@@ -61,11 +61,24 @@ export class Worlds {
   async show(map: MapDef, progress: (k: number) => void): Promise<World> {
     let w = this.loaded.get(map.name);
     if (!w) {
+      this.leave();
       this.loaded.set(map.name, (w = this.load(map, progress)));
       w.catch(() => this.loaded.delete(map.name));
     }
     return this.use(await w);
   }
+
+  /** Take the map off the graphics card before another one is loaded: a card with little memory can be lost over two at once. The sky stays, since people and guns are lit by it. */
+  private leave(): void {
+    const old = this.current;
+    if (!old || this.loading) return;
+    this.current = null;
+    this.recent = this.recent.filter((w) => w !== old);
+    this.left = old.sky;
+    this.free(old, true);
+  }
+  /** Sky of the map that was left. */
+  private left: Sky | null = null;
 
   private use(w: World): World {
     this.recent = [...this.recent.filter((x) => x !== w), w];
@@ -77,6 +90,8 @@ export class Worlds {
     setGridSun(this.app.graphicsDevice, w.grid);
     if (w.sky) { this.app.scene.envAtlas = w.sky.envAtlas; this.app.scene.skybox = w.sky.skybox; this.app.scene.skyboxMip = 0; }
     this.current = w;
+    if (this.left && this.left !== w.sky && !this.recent.some((k) => k.sky === this.left)) { this.left.skybox.destroy(); this.left.envAtlas.destroy(); }
+    this.left = null;
     // A map that is loading may be about to use the same pictures.
     while (this.recent.length > 1 && !this.loading) this.free(this.recent.shift()!);
     return w;
@@ -85,7 +100,7 @@ export class Worlds {
   /** Call once the map has been drawn from every side. */
   trim(): void { if (this.current) dropCopies(this.current.root, this.current.textures); }
 
-  private free(w: World): void {
+  private free(w: World, keepSky = false): void {
     const kept = this.recent;
     this.loaded.delete(w.map.name);
     w.root.destroy();
@@ -95,16 +110,15 @@ export class Worlds {
     freeProps(this.app, this.assets, w.map.props ?? [], kept.flatMap((k) => k.map.props ?? []));
     if (w.sky && !kept.some((k) => k.sky === w.sky)) {
       this.skies.delete(themeOf(w.map).skyArt ?? 'photo');
-      w.sky.skybox.destroy();
-      w.sky.envAtlas.destroy();
+      if (!keepSky) { w.sky.skybox.destroy(); w.sky.envAtlas.destroy(); }
     }
   }
 
   private sky(map: MapDef): Promise<Sky | null> {
-    const { skyArt, ambient } = themeOf(map), key = skyArt ?? 'photo';
+    const look = themeOf(map), { skyArt, ambient } = look, key = skyArt ?? 'photo';
     const paint = (art: SkyArt, height: number) => ({ width: height * 2, height, data: paintSky(art, height * 2, height) });
     let s = this.skies.get(key);
-    if (!s) this.skies.set(key, (s = skyArt ? Promise.resolve(makeSky(this.app, paint(skyArt, SKY_SIZE[skyArt]), paint(skyArt, 128), ambient)) : loadSky(this.app, `${this.assets}/sky/sky.hdr`).catch((e) => { console.warn('[sky] falling back to flat sky', e); this.skies.delete(key); return null; })));
+    if (!s) this.skies.set(key, (s = skyArt ? Promise.resolve(makeSky(this.app, paint(skyArt, SKY_SIZE[skyArt]), paint(skyArt, 128), ambient, look.indoor ? 64 : 1024)) : loadSky(this.app, `${this.assets}/sky/sky.hdr`).catch((e) => { console.warn('[sky] falling back to flat sky', e); this.skies.delete(key); return null; })));
     return s;
   }
 
@@ -137,6 +151,7 @@ export class Worlds {
     await Promise.all([light.load(device, `${assets}/light/${map.name}.lm`, physics, sun.light!), grid.load(`${assets}/light/${map.name}.lp`, light.key())]);
     const own = new Set(materials.values()), textures = new Set<pc.Texture>();
     for (const r of root.findComponents('render') as pc.RenderComponent[]) for (const mi of r.meshInstances) own.add(mi.material as pc.StandardMaterial);
+    await compressDrawn(device, own);
     for (const m of own) for (const k of [...MAPS, 'lightMap'] as const) { const t = m[k] as pc.Texture | null; if (t) textures.add(t); }
     const sunAt = (x: number, y: number, z: number) => light.reaches(physics, x, y, z);
     progress(0.9);

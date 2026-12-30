@@ -1,15 +1,18 @@
 import { type Vec3, vec3 } from '../math/vec3.ts';
-import { type Brush, cylinderBrush, prismBrush } from '../physics/brush.ts';
+import { type Brush, convexBrush, cylinderBrush, prismBrush } from '../physics/brush.ts';
 
 /**
  * Office furniture. The map owns place and collision, simple shapes that follow the real ones closely; the client draws
  * the rest (render/decor-office.ts). A piece looks along its local +Z; `yaw` turns it like everything else on a map.
  */
-export type PieceKind = 'chair' | 'cafeChair' | 'pod' | 'eight' | 'roundTable' | 'meetingTable' | 'tree' | 'fins' | 'bench' | 'arch' | 'sculpture' | 'balls' | 'counter' | 'shelf' | 'pot';
-export interface Piece { kind: PieceKind; x: number; z: number; yaw: number; /** Length of a counter, number of planters between fins. */ n?: number }
+export type PieceKind = 'chair' | 'cafeChair' | 'pod' | 'eight' | 'roundTable' | 'meetingTable' | 'tree' | 'fins' | 'bench' | 'arch' | 'sculpture' | 'balls' | 'counter' | 'shelf' | 'pot' | 'window' | 'door';
+export interface Piece { kind: PieceKind; x: number; z: number; yaw: number; /** Length of a counter, width of a window or door, number of planters between fins, seats on each side of a desk row. */ n?: number }
 
 /** Heights and radii that the client needs as well. */
-export const DESK = { top: 36, split: 58, length: 256, depth: 88 } as const;
+export const DESK = { top: 36, split: 58, seat: 72, depth: 88 } as const;
+export const deskLength = (p: Piece): number => (p.n ?? 3) * DESK.seat + 8;
+/** Windows and doorways in the thin walls of the cabins. `round` is the radius of a window's corners. */
+export const WALL = { thick: 14, sill: 34, top: 152, round: 26, door: 124 } as const;
 /** Desk like a lying 8, `a` from its crossing to either tip. Its partition follows the curve, the table runs round the outside, and each loop has a way in at the back. */
 export const EIGHT = { a: 400, wall: 6, depth: 66, gap: [0.485, 0.745], seats: [-1.02, -0.7, -0.36, 0, 0.3, 1.04] } as const;
 /** The two parts of a loop between the crossing and the way in. */
@@ -38,7 +41,7 @@ export function place(p: Piece, x: number, z: number): [number, number] {
 }
 /** Where people sit at a piece: place and the way they look, in the piece's own axes. */
 export function seats(p: Piece): { x: number; z: number; yaw: number }[] {
-  if (p.kind === 'pod') return [[-64, 64, 180], [64, 64, 180], [-64, -64, 0], [64, -64, 0]].map(([x, z, yaw]) => ({ x, z, yaw }));
+  if (p.kind === 'pod') return [1, -1].flatMap((s) => Array.from({ length: p.n ?? 3 }, (_, i, n = p.n ?? 3) => ({ x: (i - (n - 1) / 2) * DESK.seat, z: s * 62, yaw: s > 0 ? 180 : 0 })));
   if (p.kind === 'eight') return [-1, 1].flatMap((s) => EIGHT.seats.map((t) => { const c = eightCurve(s, t), o = EIGHT.depth + 26; return { x: c.x + c.nx * o, z: c.z + c.nz * o, yaw: (Math.atan2(c.nx, c.nz) * 180) / Math.PI + 180 }; }));
   if (p.kind === 'roundTable') return [40, 130, 220, 310].map((d) => { const a = (d * Math.PI) / 180; return { x: Math.sin(a) * 58, z: Math.cos(a) * 58, yaw: d + 180 }; });
   if (p.kind === 'meetingTable') return [-84, 0, 84].flatMap((x) => [{ x, z: 62, yaw: 180 }, { x, z: -62, yaw: 0 }]);
@@ -60,8 +63,8 @@ export function pieceBrushes(p: Piece): Brush[] {
     case 'chair': box(0, 0, 24, 24, 19, 25); box(0, -12, 22, 5, 25, 64); break;
     case 'cafeChair': box(0, 0, 21, 20, 18, 21); box(0, -10, 21, 3, 21, 40); break;
     case 'pod':
-      box(0, 0, DESK.length, DESK.depth, 33, DESK.top); box(0, 0, DESK.length, 3, 6, DESK.split);
-      for (const x of [-116, 116]) box(x, 0, 4, 76, 0, 33);
+      box(0, 0, deskLength(p), DESK.depth, 33, DESK.top); box(0, 0, deskLength(p), 3, 6, DESK.split);
+      for (const s of [-1, 1]) box(s * (deskLength(p) / 2 - 6), 0, 4, 78, 0, 33);
       for (const s of seats(p)) box(s.x, Math.sign(s.z) * 18, 28, 3, 41, 57);
       break;
     case 'eight':
@@ -89,12 +92,23 @@ export function pieceBrushes(p: Piece): Brush[] {
     case 'counter': box(0, 0, p.n ?? 120, 32, 0, 46); break;
     case 'shelf': box(0, 9, 128, 18, 0, 150); break;
     case 'pot': round(15, 0, 28, 'concrete'); break;
+    case 'window': {
+      const w = p.n ?? 128, { sill, top, round: r, thick } = WALL;
+      box(0, 0, w, 3, sill, top, 'glass'); out[0].pane = true;
+      // The round corners, cut straight.
+      for (const s of [-1, 1]) for (const [y, k] of [[sill, 1], [top, -1]]) {
+        const pts = [-1, 1].flatMap((d) => [[s * w / 2, y], [s * (w / 2 - r * 0.6), y], [s * w / 2, y + k * r * 0.6]].map(([x, h]) => { const [X, Z] = place(p, x, d * thick / 2); return vec3(X, h, Z); }));
+        add(convexBrush(pts, [[0, 1, 2], [3, 4, 5], [0, 1, 4, 3], [1, 2, 5, 4], [2, 0, 3, 5]], 'walltan'));
+      }
+      break;
+    }
+    case 'door': break;
   }
   return out;
 }
 
 /** A lowered ceiling with an oval hole, over a whole room. */
-export interface Soffit { x0: number; z0: number; x1: number; z1: number; cx: number; cz: number; rx: number; rz: number; y: number; band: string; mat: string }
+export interface Soffit { x0: number; z0: number; x1: number; z1: number; cx: number; cz: number; rx: number; rz: number; y: number; band: string; mat: string; /** Boards of the band follow the edge of the hole. */ along?: boolean }
 /** Edge of the hole and the wall behind it at `n` angles, the corners of the room among them, right round once. */
 export function soffitRays(s: Soffit, n: number): { hole: [number, number]; wall: [number, number]; a: number }[] {
   const turns = Array.from({ length: n }, (_, i) => (i / n) * 2 * Math.PI);

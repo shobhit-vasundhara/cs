@@ -76,6 +76,30 @@ export class Batcher {
     g.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
 
+  /** Curved surface as rows of points that its faces share, which takes a fraction of the memory of `patch`. Without `uv` the picture follows the surface. */
+  grid(mat: string, p: pc.Vec3[][], n: pc.Vec3[][], uv?: (readonly [number, number])[][]): void {
+    const h = p.length, w = p[0].length, mid = p[h >> 1][w >> 1], g = this.g(`${mat}|${Math.floor(mid.x / CHUNK)},${Math.floor(mid.z / CHUNK)}`), base = g.pos.length / 3, ts = this.texScale(mat);
+    const along = (at: (i: number) => pc.Vec3, k: number) => { const out = [0]; for (let i = 1; i < k; i++) out.push(out[i - 1] + at(i).distance(at(i - 1)) / ts); return out; };
+    const S = along((i) => p[h >> 1][i], w), T = along((j) => p[j][w >> 1], h), V = (q: pc.Vec3) => vec3(q.x, q.y, q.z);
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      const v = p[j][i], m = n[j][i];
+      g.pos.push(v.x, v.y, v.z); g.nrm.push(m.x, m.y, m.z);
+      if (uv) g.uv.push(uv[j][i][0], uv[j][i][1]); else g.uv.push(S[i], T[j]);
+    }
+    this.light.grid(p.flat().map(V), n.flat().map(V), w, g.uv1);
+    const solid = !THIN.has(mat) && !GLOW.has(mat), e = new pc.Vec3(), f = new pc.Vec3(), c = new pc.Vec3();
+    for (let j = 0; j + 1 < h; j++) for (let i = 0; i + 1 < w; i++) {
+      const at = [[j, i], [j, i + 1], [j + 1, i + 1], [j + 1, i]], q = at.map(([r, k]) => p[r][k]);
+      c.cross(e.sub2(q[2], q[0]), f.sub2(q[3], q[1]));
+      if (c.lengthSq() < 1e-6) continue;
+      // Corners run against the clock when seen from the side the surface looks at.
+      if (at.reduce((s, [r, k]) => s + c.dot(n[r][k]), 0) < 0) { at.reverse(); q.reverse(); }
+      const I = at.map(([r, k]) => base + r * w + k);
+      g.idx.push(I[0], I[1], I[2], I[0], I[2], I[3]);
+      if (solid) for (const t of [0, 1, 2, 0, 2, 3]) this.light.occluders.push(q[t].x, q[t].y, q[t].z);
+    }
+  }
+
   /** Box from a transform applied to the unit cube [-0.5, 0.5]^3. */
   box(mat: string, m: pc.Mat4): void {
     const P = (x: number, y: number, z: number) => m.transformPoint(new pc.Vec3(x, y, z));
@@ -139,7 +163,7 @@ export function hash(x: number, z: number, salt: number): number {
 const PLAIN = new Set(['void', 'cable', 'glass', 'glowWarm', 'glowCool', 'hazard', 'leaf']);
 const GLOW = new Set(['glowWarm', 'glowCool', 'o:led', 'o:lens', 'o:screens']);
 /** Throws no shadow of its own. */
-const THIN = new Set(['drift', 'cable', 'hazard', 'snow', 'moss', 'leaf', 'ice', 'o:bush', 'o:plant', 'o:art', 'o:fluted']);
+const THIN = new Set(['drift', 'cable', 'hazard', 'snow', 'moss', 'leaf', 'ice', 'o:bush', 'o:plant', 'o:art', 'o:fluted', 'o:glass', 'o:keys']);
 const AWNING_MATS = ['clothCream', 'clothSand'];
 
 export function buildDecor(
@@ -264,7 +288,7 @@ export function buildDecor(
     mesh.setNormals(g.nrm);
     mesh.setUvs(0, g.uv);
     mesh.setUvs(1, g.uv1);
-    mesh.setColors(new Float32Array((g.pos.length / 3) * 4).fill(1));
+    mesh.setColors32(new Uint8Array((g.pos.length / 3) * 4).fill(255));
     mesh.setIndices(g.pos.length / 3 > 65535 ? new Uint32Array(g.idx) : new Uint16Array(g.idx));
     mesh.setVertexStream(pc.SEMANTIC_TANGENT, pc.calculateTangents(g.pos, g.nrm, g.uv, g.idx), 4);
     mesh.update(pc.PRIMITIVE_TRIANGLES);

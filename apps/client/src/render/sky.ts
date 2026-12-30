@@ -18,8 +18,8 @@ export interface Sky { skybox: pc.Texture; envAtlas: pc.Texture }
 
 interface Picture { width: number; height: number; data: Uint8Array }
 
-/** `soft` is the picture for the light, which can be a coarse one. */
-export function makeSky(app: pc.AppBase, { width, height, data }: Picture, soft: Picture, ambient?: Ambient): Sky {
+/** `soft` is the picture for the light, which can be a coarse one; `size` is that of the sky behind everything. */
+export function makeSky(app: pc.AppBase, { width, height, data }: Picture, soft: Picture, ambient?: Ambient, size = 512): Sky {
   const device = app.graphicsDevice;
   const equirect = new pc.Texture(device, {
     name: 'sky-equirect',
@@ -35,7 +35,7 @@ export function makeSky(app: pc.AppBase, { width, height, data }: Picture, soft:
     addressV: pc.ADDRESS_CLAMP_TO_EDGE,
     levels: [data],
   });
-  const skybox = pc.EnvLighting.generateSkyboxCubemap(equirect, ambient ? 1024 : 512);
+  const skybox = pc.EnvLighting.generateSkyboxCubemap(equirect, size);
   // Ambient light comes from a softened copy: see ambientSky.
   const ambientSrc = new pc.Texture(device, {
     name: 'sky-ambient',

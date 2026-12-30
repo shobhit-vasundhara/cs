@@ -14,8 +14,8 @@ export const LIGHT_SCALE = 2;
 
 /** A flat rectangle of texels. Texel (i, j) lies at o + u*i + v*j; the outermost ones lie on the edges, so neighbours match. */
 export interface Chart { x: number; y: number; w: number; h: number; o: Vec3; u: Vec3; v: Vec3; n: Vec3; a: Vec3; b: Vec3; s0: number; t0: number; ds: number; dt: number; small: boolean;
-  /** Part of a curved surface: four texels, one for each corner, with the surface's own directions there. */
-  corners?: { p: Vec3[]; n: Vec3[] } }
+  /** Curved surface: one texel for each point, row by row, with the surface's own directions there. */
+  points?: { p: Vec3[]; n: Vec3[] } }
 
 /**
  * All light on the map, worked out ahead of time by `npm run bake` (tools/bake-light.ts) and stored in one texture:
@@ -64,9 +64,16 @@ export class Lightmap {
   /** Four corners of a curved surface, in order round it. Neighbours agree at the corners they share, so no edge shows. */
   patch(p: Vec3[], n: Vec3[], uv: number[]): void {
     const d = (a: Vec3, b: Vec3) => vec3(a.x - b.x, a.y - b.y, a.z - b.z);
-    const c: Chart = { x: 0, y: 0, w: 2, h: 2, n: n[0], a: n[1], b: n[2], s0: 0, t0: 0, ds: 1, dt: 1, small: true, o: p[0], u: d(p[1], p[0]), v: d(p[3], p[0]), corners: { p, n } };
+    const c: Chart = { x: 0, y: 0, w: 2, h: 2, n: n[0], a: n[1], b: n[2], s0: 0, t0: 0, ds: 1, dt: 1, small: true, o: p[0], u: d(p[1], p[0]), v: d(p[3], p[0]), points: { p: [p[0], p[1], p[3], p[2]], n: [n[0], n[1], n[3], n[2]] } };
     this.charts.push(c);
     for (const [s, t] of [[0, 0], [1, 0], [1, 1], [0, 1]]) { this.pending.push({ uv, at: uv.length, chart: c, s, t }); uv.push(0, 0); }
+  }
+
+  /** Curved surface of `h` rows of `w` points each. Its faces share their corners, here and in the mesh. */
+  grid(p: Vec3[], n: Vec3[], w: number, uv: number[]): void {
+    const h = p.length / w, z = vec3(), c: Chart = { x: 0, y: 0, w, h, n: n[0], a: n[w - 1], b: n[p.length - 1], s0: 0, t0: 0, ds: 1, dt: 1, small: true, o: p[0], u: z, v: z, points: { p, n } };
+    this.charts.push(c);
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { this.pending.push({ uv, at: uv.length, chart: c, s: i / (w - 1), t: j / (h - 1) }); uv.push(0, 0); }
   }
 
   /** Append a polygon's lightmap coordinates to `uv` (filled in by `pack`). */
@@ -98,7 +105,7 @@ export class Lightmap {
   key(): number {
     let k = 2166136261;
     const add = (v: number) => { k = Math.imul(k ^ Math.round(v * 8), 16777619); };
-    for (const c of this.charts) { add(c.x); add(c.y); add(c.w); add(c.h); add(c.o.x); add(c.o.y); add(c.o.z); add(c.n.x * 99); add(c.n.y * 99); add(c.n.z * 99); }
+    for (const c of this.charts) { add(c.x); add(c.y); add(c.w); add(c.h); add(c.o.x); add(c.o.y); add(c.o.z); add(c.n.x * 99); add(c.n.y * 99); add(c.n.z * 99); for (const q of c.points?.p ?? []) { add(q.x); add(q.y); add(q.z); } }
     add(this.sun.x * 999); add(this.sun.y * 999); add(this.sun.z * 999);
     for (const l of this.lamps) { add(l.pos.x); add(l.pos.y); add(l.pos.z); for (const c of l.color) add(c * 99); }
     return k >>> 0;
@@ -157,7 +164,7 @@ export class Lightmap {
     for (const c of this.charts) {
       const face = dot(c.n, this.sun), sky = 0.5 + 0.2 * c.n.y, rgb = [sky, sky * 0.97, sky * 0.92].map((v) => toByte(v / LIGHT_SCALE));
       this.each(c, (i, j, at) => {
-        const x = c.o.x + c.u.x * i + c.v.x * j + c.n.x, y = c.o.y + c.u.y * i + c.v.y * j + c.n.y, z = c.o.z + c.u.z * i + c.v.z * j + c.n.z;
+        const q = c.points?.p[j * c.w + i], x = q ? q.x + c.n.x : c.o.x + c.u.x * i + c.v.x * j + c.n.x, y = q ? q.y + c.n.y : c.o.y + c.u.y * i + c.v.y * j + c.n.y, z = q ? q.z + c.n.z : c.o.z + c.u.z * i + c.v.z * j + c.n.z;
         out[at] = rgb[0]; out[at + 1] = rgb[1]; out[at + 2] = rgb[2];
         out[at + 3] = face > 0 && this.reaches(world, x, y, z) ? 255 : 0;
       });

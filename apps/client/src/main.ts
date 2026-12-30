@@ -1,7 +1,7 @@
 import * as pc from 'playcanvas';
 import { buildDevRange } from '@sandline/shared/map/dev-range.ts';
 import { RULES } from '@sandline/shared/game/rules.ts';
-import { DEFAULT_MAP, getMap, mapId, MAPS, type MapId } from '@sandline/shared/map/index.ts';
+import { DEFAULT_MAP, getMap, mapId, type MapId } from '@sandline/shared/map/index.ts';
 import { SettingsStore } from './settings/settings.ts';
 import { createDevice, isSoftware } from './render/device.ts';
 import { dropCopies, endCompression } from './render/textures.ts';
@@ -35,8 +35,8 @@ import { checkCompatibility, showFatal } from './ui/compat.ts';
 import { LoadingScreen } from './ui/loading.ts';
 
 const ASSETS = `${import.meta.env.BASE_URL}assets`;
-/** How long the performance test watches each map. */
-const TEST_SECONDS = 20;
+/** How long the performance test plays. */
+const TEST_SECONDS = 15;
 
 /**
  * After sleep, a driver update or a crash the graphics card forgets everything. Light and models would come back black,
@@ -300,23 +300,21 @@ async function boot(): Promise<void> {
     return `${worlds.current?.map.name} ${game.room ? 'offline' : `ping ${Math.round(game.net?.rtt ?? 0)}`} | ${info.type} ${info.renderer.slice(0, 90)} | ${g.width}x${g.height} dpr ${devicePixelRatio} ${store.get().quality} sharpness ${Math.round(auto.scale * 100)}% edges ${samples} detail ${3 - auto.detail}/3${plain ? ' plain' : ''} | ${memory()}`;
   };
   /**
-   * The page was opened with ?perftest: a match between bots on every map, watched for a while, so that the log of the
-   * server tells how this computer copes. Nobody has to play.
+   * The page was opened with ?perftest: a short match between bots on the map in the address, or else the last one played,
+   * so that the log of the server tells how this computer copes. Nobody has to play.
    */
   const selfTest = async () => {
+    const id = first.name as MapId;
     testing = true;
     lobby.setName(store.get().name || 'Test');
     report.period = TEST_SECONDS * 2000;
     menu.setOpen(false);
-    for (const [i, m] of MAPS.entries()) {
-      const note = `Performance test, map ${i + 1} of ${MAPS.length}. Keep this window in front.`;
-      try {
-        await play({ kind: 'offline', team: 'auto', options: { map: m.id, mode: 'tdm', difficulty: 'normal', bots: 9, open: false } });
-        hud.chat('', '', note, false);
-        await new Promise((r) => setTimeout(r, TEST_SECONDS * 1000));
-        report.tell(about());
-      } catch (e) { log.add('error', `${m.id}: ${String(e)}`); }
-    }
+    try {
+      await play({ kind: 'offline', team: 'auto', options: { map: id, mode: 'tdm', difficulty: 'normal', bots: 9, open: false } });
+      hud.chat('', '', `Performance test, ${TEST_SECONDS} seconds. Keep this window in front.`, false);
+      await new Promise((r) => setTimeout(r, TEST_SECONDS * 1000));
+      report.tell(about());
+    } catch (e) { log.add('error', `${id}: ${String(e)}`); }
     testing = false;
     report.period = 60_000;
     leave();

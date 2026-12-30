@@ -61,6 +61,23 @@ export async function loadTexture(device: pc.GraphicsDevice, url: string, kind: 
 
 export const MAPS = ['diffuseMap', 'normalMap', 'glossMap', 'metalnessMap', 'aoMap', 'emissiveMap', 'opacityMap', 'specularMap', 'specularityFactorMap', 'clearCoatMap', 'clearCoatGlossMap', 'clearCoatNormalMap', 'sheenMap', 'sheenGlossMap', 'refractionMap', 'thicknessMap'] as const;
 
+/** Swap large pictures that were drawn on a canvas for compressed ones, a quarter of the size or less. */
+export async function compressDrawn(device: pc.GraphicsDevice, materials: Iterable<pc.StandardMaterial>): Promise<void> {
+  const uses = new Map<pc.Texture, [pc.StandardMaterial, string][]>();
+  for (const m of materials) for (const k of MAPS) {
+    const t = (m as unknown as Record<string, unknown>)[k] as pc.Texture | null | undefined;
+    if (!t || t.width * t.height < 512 * 512 || !((t.getSource() as unknown) instanceof HTMLCanvasElement)) continue;
+    uses.set(t, [...(uses.get(t) ?? []), [m, k]]);
+  }
+  await Promise.all([...uses].map(async ([t, at]) => {
+    const bmp = await createImageBitmap(t.getSource() as unknown as HTMLCanvasElement), small = await compress(device, bmp, t.srgb ? 'color' : 'data', false, t.name, { u: t.addressU, v: t.addressV });
+    bmp.close();
+    if (!small) return;
+    for (const [m, k] of at) { (m as unknown as Record<string, unknown>)[k] = small; m.update(); }
+    t.destroy();
+  }));
+}
+
 /**
  * Swap the pictures of a loaded glTF model for compressed ones, before the graphics card has seen the originals, and let
  * go of its file. The engine's meshes and clips are only views into that file, so a single one would keep all of it.

@@ -53,7 +53,7 @@ export class CollisionWorld {
     });
   }
 
-  /** Sweep box [mins,maxs] from start to end. Writes into and returns `out`. */
+  /** Sweep box [mins,maxs] from start to end. Writes into and returns `out`. A box without size is a line of sight or a shot, and passes through glass. */
   trace(start: Vec3, end: Vec3, mins: Vec3, maxs: Vec3, out: TraceResult): TraceResult {
     out.fraction = 1;
     out.startSolid = false;
@@ -65,6 +65,7 @@ export class CollisionWorld {
     const by0 = Math.min(start.y, end.y) + mins.y - 1, by1 = Math.max(start.y, end.y) + maxs.y + 1;
     const bz0 = Math.min(start.z, end.z) + mins.z - 1, bz1 = Math.max(start.z, end.z) + maxs.z + 1;
 
+    const line = mins.x === maxs.x;
     const stamp = ++this.stamp;
     if (stamp === 0xffffffff) { this.stamps.fill(0); this.stamp = 1; }
     const cx0 = Math.floor(bx0 / CELL), cx1 = Math.floor(bx1 / CELL);
@@ -78,6 +79,7 @@ export class CollisionWorld {
           if (this.stamps[bi] === this.stamp) continue;
           this.stamps[bi] = this.stamp;
           const b = this.brushes[bi];
+          if (line && b.pane) continue;
           if (b.max.x < bx0 || b.min.x > bx1 || b.max.y < by0 || b.min.y > by1 || b.max.z < bz0 || b.min.z > bz1) continue;
           clipBoxToBrush(start, end, mins, maxs, b.planes, bi, out);
           if (out.allSolid) break;

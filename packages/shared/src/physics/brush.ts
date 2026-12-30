@@ -24,6 +24,8 @@ export interface Brush {
   material: string;
   /** Collision-only brushes (player clips) are not rendered. */
   invisible?: boolean;
+  /** Window glass: it stops people and grenades, but neither shots nor sight. */
+  pane?: boolean;
 }
 
 /**
