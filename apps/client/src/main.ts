@@ -253,7 +253,7 @@ async function boot(): Promise<void> {
    * Behind the loading screen: draw the map as fast as possible and see how long one picture takes. A weak graphics card
    * gets a cheaper picture from the first second on, instead of finding out in the first firefight.
    */
-  let lite: Lite = weak ? 1 : 0, samples = weak ? 2 : 4;
+  let lite: Lite = weak ? 1 : 0, samples = weak && info.type !== 'webgpu' ? 2 : 4;
   worlds.setLite(lite);
   fx.smokes.lite = weak;
   let tuning: Promise<void> | null = null, again = false;

@@ -97,8 +97,10 @@ test('frames of a third of a second lower the resolution too, a single break doe
 test('weak graphics cards are known by name, on Windows only', () => {
   const win = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)';
   const angle = (n: string) => `ANGLE (NVIDIA, ${n} (0x0000128B) Direct3D11 vs_5_0 ps_5_0, D3D11)`;
-  for (const n of ['NVIDIA GeForce GT 710', 'NVIDIA GeForce 920M', 'Intel(R) HD Graphics 4600', 'AMD Radeon HD 6450', 'AMD Radeon R5 Graphics']) assert.ok(isWeak(angle(n), win, null, ''), n);
+  for (const n of ['NVIDIA GeForce GT 710', 'NVIDIA GeForce 920M', 'NVIDIA GeForce 940MX', 'Intel(R) HD Graphics 4600', 'AMD Radeon HD 6450', 'AMD Radeon R5 Graphics', 'AMD Radeon(TM) R5 Graphics', 'AMD Radeon (TM) R5 M330']) assert.ok(isWeak(angle(n), win, null, ''), n);
   for (const n of ['NVIDIA GeForce GTX 750 Ti', 'NVIDIA GeForce RTX 3060', 'Intel(R) UHD Graphics 770', 'AMD Radeon RX 580', 'AMD Radeon(TM) Graphics']) assert.ok(!isWeak(angle(n), win, null, ''), n);
+  for (const n of ['nvidia kepler', 'intel gen-8', 'amd gcn-1']) assert.ok(isWeak(n, win, null, ''), n);
+  for (const n of ['nvidia maxwell', 'nvidia turing', 'intel gen-12-lp', 'amd gcn-5', 'amd rdna-2']) assert.ok(!isWeak(n, win, null, ''), n);
   assert.ok(isWeak('some card', win, null, 'some card'), 'the last visit found out');
   assert.ok(!isWeak('Intel(R) HD Graphics 4600', mac, null, ''));
 });

@@ -1,5 +1,7 @@
 /** Small graphics cards and old built-in graphics, as Chrome names them on Windows. */
-const SMALL = /GeForce (?:GT |\d{3}M?\b)|(?<!U)HD Graphics|Radeon (?:HD|R[2-5]) /;
+const SMALL = /GeForce (?:GT |\d{3}(?:M|MX)?\b)|(?<!U)HD Graphics|Radeon(?: ?\(TM\))? (?:HD|R[2-5]) /;
+/** WebGPU tells only the maker and the generation. Fast cards of these old ones prove themselves when they are measured. */
+const OLD = /^(?:nvidia (?:fermi|kepler)|intel gen-[78]|amd (?:terascale-2|gcn-1))\b/;
 const KEY = 'sandline.weak';
 
 /**
@@ -9,7 +11,7 @@ const KEY = 'sandline.weak';
  */
 export function isWeak(renderer: string, ua = navigator.userAgent, asked = new URLSearchParams(location.search).get('weak'), before = read()): boolean {
   if (asked !== null) return asked !== '0';
-  return /Windows/.test(ua) && (SMALL.test(renderer) || before === renderer);
+  return /Windows/.test(ua) && (SMALL.test(renderer) || OLD.test(renderer) || before === renderer);
 }
 
 function read(): string { try { return localStorage.getItem(KEY) ?? ''; } catch { return ''; } }
