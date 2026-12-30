@@ -1,6 +1,5 @@
 import * as pc from 'playcanvas';
 import { gridLit, type LightGrid, Lit } from './light-grid.ts';
-import { pinUnlit } from './lightmap.ts';
 import { WEAPONS, type WeaponId } from '@sandline/shared/weapons/defs.ts';
 import { angleOf, between } from './ik.ts';
 import { type ArmKey, AWAY, DRAWS, KNIFE_DRAW, KNIFE_FROM, SLASH_L, SLASH_R, STAB, STREAK, THROWS, play, track } from './viewmodel-anim.ts';
@@ -162,7 +161,7 @@ export class ViewModel {
   /** Grows while the trigger is held: the gun is pushed back and starts to shake. */
   private heat = 0;
   /** Called when a hand works the slide or bolt: after drawing the gun, and between shots of the AWP. */
-  onRack: (() => void) | null = null;
+  onRack: ((id: WeaponId) => void) | null = null;
   private pinAt = -10;
   private throwAt = -10;
   private inspectAt = -10;
@@ -193,20 +192,18 @@ export class ViewModel {
   static async load(app: pc.AppBase, camera: pc.Entity, lib: WeaponLibrary, base: string): Promise<ViewModel> {
     const texture = (team: string) => loadTexture(app.graphicsDevice, `${base}/characters/arms_${team}.jpg`, 'color', false);
     const [arms, hands, T, CT] = await Promise.all([
-      loadContainer(app, `${base}/characters/arms.glb`),
+      // Matt cloth and glove leather instead of the glossy finish in the file.
+      loadContainer(app, `${base}/characters/arms.glb`, (m) => {
+        m.gloss *= 0.45;
+        if (m.glossInvert) m.gloss = 0.85;
+        m.glossMap = null;
+        m.metalnessMap = null;
+        m.metalness = 0;
+        gridLit(app.graphicsDevice, m);
+      }),
       fetch(`${base}/characters/hands.json`).then((r) => r.json() as Promise<HandsJson>),
       texture('t'), texture('ct'),
     ]);
-    // Matt cloth and glove leather instead of the glossy finish in the file.
-    for (const a of (arms as unknown as { materials: pc.Asset[] }).materials) {
-      const m = a.resource as pc.StandardMaterial;
-      m.gloss *= 0.45;
-      if (m.glossInvert) m.gloss = 0.85;
-      m.glossMap = null;
-      m.metalnessMap = null;
-      m.metalness = 0;
-      gridLit(app.graphicsDevice, m);
-    }
     return new ViewModel(app, camera, lib, arms, hands, { T, CT });
   }
 
@@ -472,7 +469,7 @@ export class ViewModel {
     const cock = draw.work ? (dn - draw.work[0]) / (draw.work[1] - draw.work[0]) : -1, cockWas = this.drawWas;
     this.drawWas = cock;
     const cycle = g.id === 'awp' && kt > 0.22 && kt < 1.3 ? (kt - 0.22) / 1.08 : -1, boltT = g.id !== 'awp' ? -1 : cycle > 0 ? cycle : cock;
-    if ((cockWas < 0.42 && cock >= 0.42 && cock < 0.9) || (this.cycleWas < 0.32 && cycle >= 0.32 && cycle < 0.9)) this.onRack?.();
+    if ((cockWas < 0.42 && cock >= 0.42 && cock < 0.9) || (this.cycleWas < 0.32 && cycle >= 0.32 && cycle < 0.9)) this.onRack?.(g.id);
     this.cycleWas = cycle;
     if (boltT > 0 && boltT < 1) {
       // Right hand works the bolt: up, back, forward, down.

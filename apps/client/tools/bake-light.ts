@@ -138,7 +138,7 @@ function work(): void {
   };
   /** Light of one lamp where nothing is in between, as if it fell straight on. */
   const lampAt = (l: { kind: keyof typeof LAMP }, dist: number, dy: number) => LAMP[l.kind] * (l.kind === 'cove' ? 1 : 0.2 + 0.8 * Math.max(0, dy / dist)) * (1 - dist / 760) / (1 + (dist / 90) ** 2);
-  const signAt = (dist: number) => (2.2 * (look.glow ?? 1) * (1 - dist / glowReach)) / (1 + (dist / 80) ** 2);
+  const signAt = (dist: number) => (2.2 * (1 - dist / glowReach)) / (1 + (dist / 80) ** 2);
 
   /** One point of the grid: the light all round, and from which side it comes. */
   const probe = (i: number) => {

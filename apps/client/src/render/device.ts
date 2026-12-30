@@ -6,6 +6,8 @@ export interface DeviceInfo {
   /** 'webgpu' | 'webgl2' */
   type: string;
   renderer: string;
+  /** Why it is not WebGPU, if that was wanted. */
+  why?: string;
 }
 
 /**
@@ -31,7 +33,14 @@ export async function createDevice(canvas: HTMLCanvasElement, pref: GfxPreferenc
     alpha: false,
   });
 
-  return { device, type: device.deviceType, renderer: rendererName(device) };
+  return { device, type: device.deviceType, renderer: rendererName(device), why: want !== 'webgl2' && device.deviceType === 'webgl2' ? await whyNot() : undefined };
+}
+
+async function whyNot(): Promise<string> {
+  const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
+  if (!isSecureContext) return 'browsers allow it only on https and localhost';
+  if (!gpu) return 'this browser has none';
+  try { return (await gpu.requestAdapter()) ? 'starting it failed' : 'the browser refuses this graphics card or driver'; } catch (e) { return String(e).slice(0, 80); }
 }
 
 /** Chrome draws without the graphics card when it is switched off in its settings or its driver is blocked. */

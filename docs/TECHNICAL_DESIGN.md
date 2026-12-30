@@ -174,7 +174,7 @@ cs/
 
 ## 8. Milestones
 
-Phases 1 to 6 are done, except baked lighting and recorded sounds. Phase 7 is open: see KNOWN_LIMITATIONS.md.
+Phases 1 to 6 are done. Phase 7 is open: see KNOWN_LIMITATIONS.md.
 
 | Phase | Deliverable | Exit test |
 |---|---|---|
@@ -183,7 +183,7 @@ Phases 1 to 6 are done, except baked lighting and recorded sounds. Phase 7 is op
 | 3 Weapons | 8 weapons with spread, recoil, reload and switch; viewmodel; audio. | Deterministic spray tests; range targets; server-sim parity test. |
 | 4 Netcode | Colyseus server, prediction/reconciliation, interpolation, lag comp. | 2+ clients; a 10-bot load test; injected 100 ms/2 % loss shows no visible teleporting. |
 | 5 Competitive | Bomb mode, rounds, economy, buy menu, scoreboard, kill feed. | A full scripted 5v5 match (bots plus humans) completes. |
-| 6 Content | Six maps, characters, weapon models, baked lighting, SFX. | Art review; draw calls ≤ budget. |
+| 6 Content | Five maps, characters, weapon models, baked lighting, SFX. | Art review; draw calls ≤ budget. |
 | 7 QA/Perf | Profiling, compat matrix, load test, reconnect. | Acceptance criteria in section 17 of the brief. |
 
 ## 9. Technical risks

@@ -1,5 +1,5 @@
 import * as pc from 'playcanvas';
-import { BENCH, CEILING, DESK, EIGHT, EIGHT_PARTS, eightAt, eightCurve, oval, type Piece, ROUND, seats, type Soffit, soffitRays, stadium, TREE } from '@sandline/shared/map/furniture.ts';
+import { BENCH, CEILING, DESK, EIGHT, EIGHT_PARTS, eightAt, eightCurve, oval, type Piece, seats, type Soffit, soffitRays, stadium, TREE } from '@sandline/shared/map/furniture.ts';
 import { type Vec3, vec3 } from '@sandline/shared/math/vec3.ts';
 import type { MapDef } from '@sandline/shared/map/types.ts';
 import { type Batcher, hash } from './decor.ts';
@@ -142,16 +142,6 @@ const DRAW: Record<Piece['kind'], (K: Kit, p: Piece, r: (salt: number) => number
       for (let i = 0; i < 6; i++) { const y = 5 + i * 5, k = y / 33; for (const t of [-1, 1]) K.box('o:tan', x, y, t * (22 + 1.5 * k), 1.8, 3.2, 32 - Math.abs(k - 0.5) * 18); }
     }
     seats(p).forEach((s, i) => { const f = Math.sign(s.z); station(K.sub(s.x, DESK.top, f * 18, 0, f > 0 ? 0 : 180), r(i + 20), i); if (r(i + 40) < 0.7) K.box('o:black', s.x + 30, 9, f * 20, 8, 17, 18); });
-  },
-  roundDesk(K, p, r) {
-    const a0 = ROUND.gap, a1 = TAU - ROUND.gap, { hole, rim, edge } = ROUND;
-    K.turn('o:white', [[rim, 33.6], [edge - 1, 33.6], [edge, 34.4], [edge, 35.4], [edge - 0.8, 36], [(rim + edge) / 2, 36], [rim, 36]], 44, false, a0, a1);
-    K.turn('o:tan', [[hole, 0], [rim, 0], [rim, DESK.split], [hole, DESK.split]], 44, false, a0, a1); K.turn('o:tan', [[hole, 0], [hole, DESK.split]], 44, false, a0, a1, -1);
-    // Louvred shelf for cables, and the towers on it.
-    for (let i = 0; i < 4; i++) K.turn('o:black', [[104 + i * 8, 7], [110 + i * 8, 7.6], [110 + i * 8, 8.6], [104 + i * 8, 8]], 30, false, a0 + 0.06, a1 - 0.06);
-    const end = (a: number, tan: boolean) => deskLegs(K.sub(0, 0, 0, 0, (a * 180) / Math.PI), hole, rim, edge, tan);
-    end(a0, true); end(a1, true); for (const k of [0.25, 0.5, 0.75]) end(a0 + (a1 - a0) * k, false);
-    seats(p).forEach((s, i) => { const a = Math.atan2(s.x, s.z), E = K.sub(0, 0, 0, 0, (a * 180) / Math.PI); station(E.sub(0, DESK.top, 110), r(i + 20), i); E.box('o:black', 26, 17, 118, 8, 17, 18); if (r(i + 60) < 0.6) E.box('o:black', 37, 17, 119, 8, 17, 18); });
   },
   eight(K, _, r) {
     const { wall, depth, gap } = EIGHT, UP = V(0, 1, 0), DOWN = V(0, -1, 0), RIM = 100;

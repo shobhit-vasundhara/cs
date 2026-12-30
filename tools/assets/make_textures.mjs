@@ -1,8 +1,8 @@
 /**
  * Textures made for this game, for the maps built after de_dust2: corrugated steel in several paints, asphalt, red
- * brick coloured from the CC0 white brick scan in textures/trim, and the surfaces of the neon, temple, moon and polar
+ * brick coloured from the CC0 white brick scan in textures/trim, and the surfaces of the temple, polar and office
  * maps. Writes 1024 x 1024 JPEGs.
- * Run on macOS (uses `sips` to read and write JPEG): node tools/assets/make_textures.mjs [works|neon|temple|moon|polar|office]
+ * Run on macOS (uses `sips` to read and write JPEG): node tools/assets/make_textures.mjs [works|temple|polar|office]
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -115,39 +115,6 @@ function blocks(u, v, nx, ny, seed, shift = 0.5) {
   return { d: Math.min(Math.min(fx, 1 - fx) * ar, Math.min(fy, 1 - fy)), id: rand(((col % nx) + nx) % nx, row, seed), fx, fy, col: ((col % nx) + nx) % nx, row };
 }
 
-if (want('neon')) {
-  // ---- street after rain: dark tar, and puddles that are smooth and flat
-  surface('street', 2.2, (u, v) => {
-    const grain = noise(u, v, 256, 256, 1, 2), stone = step(0.5, 0.8, noise(u, v, 300, 300, 8, 2)), low = noise(u, v, 5, 5, 71, 5), pool = step(0.52, 0.6, low), damp = step(0.4, 0.56, low);
-    const w = noise(u, v, 6, 6, 31, 5), crack = (1 - step(0, 0.006, Math.abs(w - 0.5))) * step(0.42, 0.55, noise(u, v, 3, 3, 62, 3)) * (1 - pool), g = (0.25 + grain * 0.07 + stone * 0.08) * mix(1, 0.62, damp) * (1 - crack * 0.6);
-    return { c: [g * 0.94, g * 0.98, g * 1.08], h: (grain * 0.5 + stone * 0.5) * (1 - pool) - crack * 1.4 + pool * 0.3, r: mix(mix(0.72, 0.38, damp), 0.07, pool), ao: 1 - crack * 0.5 };
-  });
-  // ---- glazed wall tiles, some of them newer, with grime in the joints
-  surface('tile', 3, (u, v) => {
-    const b = blocks(u, v, 8, 16, 5), joint = 1 - step(0.03, 0.07, b.d), grime = noise(u, v, 6, 4, 14, 5), run = noise(u, v, 70, 3, 33, 3), odd = b.id > 0.93 ? 0.22 : 0;
-    const c = blend([0.2 + odd, 0.27 + odd, 0.33 + odd], [0.27, 0.35, 0.4], b.id), dirt = 1 - 0.5 * step(0.5, 0.75, grime) - 0.28 * step(0.55, 0.8, run);
-    return { c: blend(c.map((q) => q * dirt), [0.1, 0.1, 0.11], joint), h: step(0.02, 0.09, b.d) + b.id * 0.12, r: mix(0.2 + 0.4 * step(0.45, 0.8, grime), 0.9, joint), ao: 1 - joint * 0.5 };
-  });
-  // ---- rolling shutters: slats, with letters-that-are-none sprayed across
-  surface('shutter', 7, (u, v) => {
-    const p = (v * 26) % 1, slat = Math.sin(p * Math.PI), edge = 1 - step(0, 0.012, Math.min(u, 1 - u)), wear = noise(u, v, 6, 5, 41, 5), rust = step(0.62, 0.74, noise(u, v, 9, 9, 12, 5));
-    let c = grey(0.36 * mix(0.75, 1.1, wear), [0.92, 1, 1.08]);
-    // Two fat ribbons that wander over the lower half.
-    for (const [seed, col, at] of [[3, [0.72, 0.12, 0.42], 0.52], [9, [0.08, 0.5, 0.6], 0.68]]) {
-      const y = at + (noise(u, 0.5, 5, 1, seed, 2) - 0.5) * 0.42, d = Math.abs(v - y), on = 1 - step(0.055, 0.062, d), rim = (1 - step(0.066, 0.072, d)) * (1 - on);
-      c = blend(blend(c, [0.03, 0.03, 0.04], rim * 0.9), col.map((q) => q * (0.7 + 0.5 * noise(u, v, 40, 40, seed, 2))), on * 0.88);
-    }
-    c = blend(c.map((q) => q * (0.62 + 0.38 * slat)), [0.26, 0.15, 0.09], rust * 0.8);
-    return { c: c.map((q) => q * (1 - edge * 0.7)), h: slat - edge, r: 0.42 + rust * 0.4, ao: 0.6 + 0.4 * slat };
-  });
-  // ---- steel flight cases
-  surface('box', 5, (u, v) => {
-    const e = Math.min(u, 1 - u, v, 1 - v), rim = 1 - step(0.07, 0.078, e), rib = step(0.3, 0.4, Math.abs(((u * 6) % 1) - 0.5) * 2) * (1 - rim), scratch = step(0.7, 0.78, noise(u, v, 120, 12, 7, 3)), corner = Math.min(u, 1 - u) < 0.16 && Math.min(v, 1 - v) < 0.16 ? 1 : 0;
-    const g = mix(0.15, 0.4, Math.max(rim, corner)) + scratch * 0.08;
-    return { c: grey(g, [0.95, 1, 1.12]), h: rim + corner * 0.4 + rib * 0.25, r: mix(0.5, 0.3, rim) + 0.15 * noise(u, v, 20, 20, 2, 3), ao: 1 - (1 - step(0.078, 0.1, e)) * (1 - rim) * 0.5 };
-  });
-}
-
 if (want('temple')) {
   const moss = (u, v, s) => { const t = noise(u, v, 90, 90, s, 3); return [mix(0.12, 0.3, t), mix(0.2, 0.41, t), mix(0.06, 0.13, t)]; };
   // ---- great stone blocks, worn round, moss on the ledges and in the joints
@@ -174,38 +141,6 @@ if (want('temple')) {
     const t = noise(u, v, 130, 130, 4, 3), earth = step(0.5, 0.64, noise(u, v, 5, 5, 26, 5)), blade = noise(u, v, 340, 90, 19, 2), leaf = step(0.77, 0.8, noise(u, v, 46, 46, 72, 2)), hue = noise(u, v, 11, 11, 83, 3);
     const green = [mix(0.12, 0.27, t) + hue * 0.08, mix(0.21, 0.42, t), mix(0.05, 0.13, t)], soil = [mix(0.21, 0.33, t), mix(0.16, 0.25, t), mix(0.1, 0.16, t)];
     return { c: blend(blend(green.map((q) => q * (0.7 + 0.6 * blade)), soil, earth * 0.85), hue > 0.5 ? [0.46, 0.33, 0.1] : [0.34, 0.2, 0.09], leaf * 0.8), h: t * 0.5 + blade * 0.5 * (1 - earth) + leaf * 0.3, r: 0.94, ao: 0.75 + 0.25 * t };
-  });
-}
-
-if (want('moon')) {
-  // ---- hull panels: large plates of several sizes, screws, hatches with a coloured edge
-  surface('panel', 5, (u, v) => {
-    const big = blocks(u, v, 2, 4, 3), door = big.row === 1 && big.col === 0, grille = big.row === 3 && big.col === 1, split = big.id > 0.55, s = split ? blocks(u, v, 4, 4, 8, 1) : big, d = Math.min(big.d, split ? s.d : 1), seam = 1 - step(0.008, 0.02, d), sx = Math.abs(big.fx - 0.5), sy = Math.abs(big.fy - 0.5), bolt = Math.hypot((sx - 0.46) * 2, sy - 0.4) < 0.022 ? 1 : 0;
-    const hatch = (door || grille) && sx < 0.24 && sy < 0.3, rim = (door || grille) && !hatch && sx < 0.262 && sy < 0.344, vent = hatch && grille ? step(0.3, 0.6, Math.abs(((big.fy * 14) % 1) - 0.5) * 2) : 0, dust = noise(u, v, 5, 3, 21, 5), scuff = step(0.68, 0.78, noise(u, v, 26, 90, 15, 3));
-    let c = grey(mix(0.66, 0.78, s.id) * (0.88 + 0.16 * dust) - scuff * 0.08, [0.98, 1, 1.03]);
-    if (hatch) c = grey(0.42 - vent * 0.24, [0.95, 1, 1.05]); if (rim) c = [0.82, 0.36, 0.08];
-    return { c: blend(c, [0.13, 0.14, 0.16], Math.max(seam, bolt * 0.8)), h: 1 - seam - bolt * 0.4 - (hatch ? 0.35 + vent * 0.4 : 0) + (rim ? 0.25 : 0), r: 0.42 + 0.25 * dust, ao: 1 - seam * 0.6 };
-  });
-  // ---- deck: hexagonal plates with a raised rim
-  surface('deck', 5, (u, v) => {
-    const nx = 7, ny = 4, near = (ox, oy) => { const x = u * nx - ox, y = v * ny - oy, i = Math.round(x), j = Math.round(y), px = Math.abs(x - i), py = Math.abs(y - j) * 1.732; return { e: Math.max(px, px * 0.5 + py * 0.866), id: rand(((i % nx) + nx) % nx, ((j % ny) + ny) % ny, ox ? 5 : 6) }; };
-    const a = near(0, 0), b = near(0.5, 0.5), h = a.e < b.e ? a : b, gap = clamp(1 - Math.abs(a.e - b.e) / 0.05), wear = noise(u, v, 7, 7, 18, 5), dot = Math.hypot(((u * 48) % 1) - 0.5, ((v * 48) % 1) - 0.5) < 0.24 ? 1 : 0, lit = h.id > 0.9;
-    const g = mix(0.2, 0.31, h.id) * (0.8 + 0.4 * wear) + dot * 0.035;
-    return { c: blend(lit ? [0.62, 0.3, 0.09] : grey(g, [0.96, 1, 1.08]), [0.06, 0.065, 0.075], gap), h: 1 - gap + dot * 0.16, r: 0.38 + 0.35 * wear, ao: 1 - gap * 0.5 };
-  });
-  // ---- moon dust: powder with small craters and pebbles
-  const pits = Array.from({ length: 46 }, (_, i) => ({ x: rand(i, 1, 7), y: rand(i, 2, 7), r: 0.012 + 0.07 * rand(i, 3, 7) ** 3 }));
-  surface('regolith', 26, (u, v) => {
-    let h = noise(u, v, 5, 5, 2, 6) * 0.9 + noise(u, v, 150, 150, 9, 3) * 0.1, floor = 0;
-    for (const p of pits) { const dx = Math.abs(u - p.x), dy = Math.abs(v - p.y), d = Math.hypot(Math.min(dx, 1 - dx), Math.min(dy, 1 - dy)) / p.r; if (d < 1.7) { h += (d < 1 ? (d * d - 0.75) : 0.25 * (1.7 - d) / 0.7) * p.r * 5; if (d < 1) floor = Math.max(floor, 1 - d); } }
-    const t = noise(u, v, 60, 60, 13, 4), stone = step(0.74, 0.78, noise(u, v, 70, 70, 34, 2)), g = 0.37 + 0.13 * noise(u, v, 6, 6, 55, 5) + (t - 0.5) * 0.12 - floor * 0.06 + stone * 0.08;
-    return { c: grey(g, [1.02, 1, 0.97]), h: h + stone * 0.05, r: 0.95, ao: 1 - floor * 0.2 };
-  });
-  // ---- equipment cases
-  surface('case', 6, (u, v) => {
-    const e = Math.min(u, 1 - u, v, 1 - v), rim = 1 - step(0.085, 0.095, e), band = Math.abs(v - 0.5) < 0.07 && !rim ? 1 : 0, latch = band && Math.abs(Math.abs(u - 0.5) - 0.2) < 0.045 ? 1 : 0, groove = !rim && !band && Math.abs(((v * 9) % 1) - 0.5) < 0.12 ? 1 : 0, wear = noise(u, v, 14, 14, 5, 5);
-    const c = latch ? grey(0.2) : band ? [0.8, 0.35, 0.07] : rim ? grey(0.3, [0.95, 1, 1.08]) : grey(0.7);
-    return { c: c.map((q) => q * (0.78 + 0.32 * wear) * (1 - groove * 0.25)), h: (rim ? 1 : 0.55) - groove * 0.25 + band * 0.18 + latch * 0.3, r: 0.45 + 0.2 * wear, ao: rim ? 1 : 0.88 + 0.12 * step(0.095, 0.15, e) };
   });
 }
 

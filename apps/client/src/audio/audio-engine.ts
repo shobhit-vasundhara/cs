@@ -1,22 +1,32 @@
 import { METALS } from '@sandline/shared/physics/brush.ts';
-import { type Bank, makeBank } from './bank.ts';
+import { type Bank, makeBank, type Take } from './bank.ts';
 import * as S from './synth.ts';
 
 export type SurfaceKind = S.Surface;
 
 /** Voices for sounds in the world. A few more are kept back for the player's own gun and the interface, so those never drop out. */
-const MAX_VOICES = 40, OWN_VOICES = 16, RATE = 48000;
+const MAX_VOICES = 40, OWN_VOICES = 16, RATE = 48000, PACK = `${import.meta.env.BASE_URL}assets/sounds/sounds.bin`;
 
 export function surfaceOf(material: string): SurfaceKind {
   switch (material) {
-    case 'ground': case 'sand': case 'jungle': case 'regolith': case 'snow': return 'soft';
-    case 'wood': case 'crate': case 'door': case 'doorpaint': return 'wood';
+    case 'ground': case 'sand': case 'jungle': case 'snow': return 'soft';
+    case 'wood': case 'crate': case 'door': case 'doorpaint': case 'teak': case 'slatwood': return 'wood';
     default: return METALS.has(material) ? 'metal' : 'hard';
   }
 }
 
+/** What a step on it sounds like: floors differ more than bullet holes do. */
+export function stepOf(material: string): string {
+  switch (material) {
+    case 'carpet': return material;
+    case 'snow': case 'iceroad': return 'snow';
+    case 'jungle': return 'grass';
+    default: return surfaceOf(material);
+  }
+}
+
 /**
- * Web Audio engine: synthesized sound banks, HRTF positional playback with
+ * Web Audio engine: recorded and synthesized sounds, HRTF positional playback with
  * distance filtering, a shared reverb send and a hard voice cap. Started on
  * the first user gesture (browser autoplay rules).
  */
@@ -25,7 +35,7 @@ export class AudioEngine {
   private master!: GainNode;
   private sfx!: GainNode;
   private reverb!: ConvolverNode;
-  private bank = new Map<string, AudioBuffer[]>();
+  private readonly bank = new Map<string, { takes: AudioBuffer[]; pitch: number }>();
   private voices = 0;
   private volume = 0.8;
   private muffle: BiquadFilterNode | null = null;
@@ -33,7 +43,8 @@ export class AudioEngine {
 
   /** Fewer voices and plain left-right panning, for a slow processor. */
   light = false;
-  private readonly made: Promise<Bank>;
+  /** The sounds as the worker made them. Let go once the browser has its own copy. */
+  private made: Promise<Bank> | null;
 
   constructor() {
     this.made = new Promise((resolve) => {
@@ -42,7 +53,7 @@ export class AudioEngine {
         const w = new Worker(new URL('./bank.worker.ts', import.meta.url), { type: 'module' });
         w.onmessage = (e: MessageEvent<Bank>) => { resolve(e.data); w.terminate(); };
         w.onerror = here;
-        w.postMessage(RATE);
+        w.postMessage({ rate: RATE, url: new URL(PACK, location.href).href });
       } catch { here(); }
     });
   }
@@ -92,16 +103,26 @@ export class AudioEngine {
 
   /** Hand the finished sounds to the browser. */
   private async fill(ctx: AudioContext): Promise<void> {
-    const b = await this.made, buffer = (...channels: Float32Array[]) => {
+    const b = (await this.made)!, buffer = (...channels: Float32Array[]) => {
       const out = ctx.createBuffer(channels.length, channels[0].length, b.rate);
       channels.forEach((c, i) => out.copyToChannel(c as Float32Array<ArrayBuffer>, i));
       return out;
     };
-    for (const [name, takes] of b.sounds) this.bank.set(name, takes.map((t) => buffer(t)));
+    // Several sounds may share a take.
+    const done = new Map<Take, AudioBuffer>(), sound = (t: Take): AudioBuffer => {
+      let a = done.get(t);
+      if (a) return a;
+      a = ctx.createBuffer(1, t.pcm.length, t.rate);
+      a.copyToChannel(t.pcm instanceof Int16Array ? Float32Array.from(t.pcm, (v) => v / 32768) : t.pcm as Float32Array<ArrayBuffer>, 0);
+      done.set(t, a);
+      return a;
+    };
+    for (const { name, takes, pitch } of b.sounds) this.bank.set(name, { takes: takes.map(sound), pitch });
     // A convolver wants the rate of its context, so this one is made afresh if that is another one.
     this.reverb.buffer = ctx.sampleRate === b.rate ? buffer(...b.reverb) : null;
     if (!this.reverb.buffer) { const [l, r] = S.reverbImpulse(ctx.sampleRate, 1.3), ir = ctx.createBuffer(2, l.length, ctx.sampleRate); ir.copyToChannel(l as Float32Array<ArrayBuffer>, 0); ir.copyToChannel(r as Float32Array<ArrayBuffer>, 1); this.reverb.buffer = ir; }
     this.startAmbience(buffer(b.wind));
+    this.made = null;
   }
 
   private startAmbience(b: AudioBuffer): void {
@@ -165,13 +186,13 @@ export class AudioEngine {
   play(name: string, pos: { x: number; y: number; z: number } | null, volume = 1, when = 0, rate = 1): void {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
-    const list = this.bank.get(name);
-    if (!list) return;
+    const sound = this.bank.get(name);
+    if (!sound) return;
     const most = this.light ? MAX_VOICES / 2 : MAX_VOICES;
     if (this.voices >= (pos ? most : most + OWN_VOICES)) return;
     const src = ctx.createBufferSource();
-    src.buffer = list[(Math.random() * list.length) | 0];
-    src.playbackRate.value = rate * (0.97 + Math.random() * 0.06);
+    src.buffer = sound.takes[(Math.random() * sound.takes.length) | 0];
+    src.playbackRate.value = rate * sound.pitch * (0.97 + Math.random() * 0.06);
     const g = ctx.createGain();
     g.gain.value = volume;
     let tail: AudioNode = g;

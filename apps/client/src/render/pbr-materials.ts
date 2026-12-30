@@ -56,13 +56,6 @@ export const MATERIAL_SPECS: Record<string, MatSpec> = {
   blueframe: { from: 'concrete', scale: 96, bumpiness: 0.6, tint: [0.3, 0.62, 1.05] },
   redframe: { from: 'concrete', scale: 96, bumpiness: 0.6, tint: [1.25, 0.32, 0.24] },
   greenframe: { from: 'concrete', scale: 96, bumpiness: 0.6, tint: [0.42, 0.8, 0.55] },
-  // Neon
-  street: { scale: 288, bumpiness: 1.0, tint: [1.05, 1.05, 1.1] },
-  slab: { from: 'concrete', scale: 192, bumpiness: 0.9, tint: [0.78, 0.8, 0.9] },
-  tile: { scale: 128, bumpiness: 1.0, tint: [1.5, 1.45, 1.45] },
-  shutter: { scale: 200, bumpiness: 1.0 },
-  darkwall: { from: 'concrete', scale: 224, bumpiness: 1.0, tint: [0.9, 0.9, 1.02] },
-  box: { scale: 72, bumpiness: 1.0 },
   // Temple
   ruin: { scale: 288, bumpiness: 1.2 },
   glyph: { scale: 256, bumpiness: 1.2 },
@@ -70,16 +63,6 @@ export const MATERIAL_SPECS: Record<string, MatSpec> = {
   flag: { scale: 288, bumpiness: 1.1 },
   jungle: { scale: 256, bumpiness: 1.2 },
   moss: { from: 'jungle', scale: 160, bumpiness: 1.2, tint: [1.0, 1.15, 0.9] },
-  // Moonbase
-  panel: { scale: 256, bumpiness: 0.9 },
-  hull: { from: 'concrete', scale: 128, bumpiness: 0.4, tint: [0.82, 0.86, 0.95] },
-  deck: { scale: 224, bumpiness: 0.9 },
-  regolith: { scale: 384, bumpiness: 1.1 },
-  case: { scale: 72, bumpiness: 1.0 },
-  pod: { from: 'panel', scale: 160, bumpiness: 0.9, tint: [1.1, 1.08, 1.02] },
-  podframe: { from: 'concrete', scale: 96, bumpiness: 0.5, tint: [2.2, 0.75, 0.14] },
-  tank: { from: 'panel', scale: 192, bumpiness: 0.9, tint: [0.5, 0.78, 1.1] },
-  tankframe: { from: 'concrete', scale: 96, bumpiness: 0.5, tint: [0.2, 0.62, 1.1] },
   // Office
   marble: { scale: 384, bumpiness: 0.6 },
   carpet: { scale: 192, bumpiness: 1.0 },

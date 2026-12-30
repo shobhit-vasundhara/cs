@@ -8,7 +8,7 @@ Updated 2026-12-30, after the new light, shadows, smoke, ragdolls and overtime.
 - The online count is the number of open pages, so two tabs count twice.
 - A player who loses the connection has to join again and starts with fresh stats, except in a hosted match. There the seat belongs to the browser: from another browser or computer it cannot be taken back.
 - Hosted matches have no substitutes for a kept seat and no bracket, and a server restart loses running matches.
-- The four newer maps (Neon, Temple, Moonbase, Polar) were checked for routes, walking times and light, and with bots. Their balance has not been tested by people.
+- The newer maps (Temple, Polar, Office II) were checked for routes, walking times and light, and with bots. Their balance has not been tested by people.
 - Lag compensation rewinds at most 15 ticks (250 ms). Above that, players have to lead their targets.
 - WebSocket runs over TCP, so packet loss shows as a short stall, not as a skipped update.
 - Tested with two browsers and about 85 ms round trip, and with simulated jitter in unit tests. Eight hosted matches at once (80 simulated players on one machine, 40 s) ran without a lost connection, with 99 % of snapshots at most 45 ms apart, at about 6 % of one core and 12 KB/s for each player. Not yet tested with ten people on real connections.
@@ -21,7 +21,7 @@ Updated 2026-12-30, after the new light, shadows, smoke, ragdolls and overtime.
 ## Art and sound
 - Hitboxes are fixed boxes, not the animated limbs. An arm or leg in mid-stride can stick out of its box.
 - Bodies fall as ragdolls, computed by each client for itself, so two players can see the same body lie differently.
-- Sounds are synthesized. Recorded samples would be better.
+- Guns, reloads, steps, bullet impacts and explosions are recordings from free packs, but not of the exact guns in the game. Knife swings, zoom, interface and bomb sounds are synthesized.
 - Light on the map is baked ahead of time (12 units per texel). Players and guns take their light from a baked grid of points. Players cast a shadow made of simple rods, only on the ground under them: it does not climb walls or crates. Props that move cast none.
 
 ## Browser

@@ -47,7 +47,7 @@ export function parseCommand(line: string): { name: string; typed: string; arg: 
 
 const plain = (s: string) => s.toLowerCase().replace(/^de_/, '').replace(/[^a-z0-9]/g, '');
 
-/** "neon", "de_neon", "dust" and "Dust II" all find their map. */
+/** "polar", "de_polar", "dust" and "Dust II" all find their map. */
 export function findMap(text: string): { id: MapId; title: string } | null {
   const q = plain(text);
   if (!q) return null;

@@ -1,4 +1,4 @@
-import { appendFile } from 'node:fs';
+import { appendFile, renameSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { buildState, serveStatic } from './static.ts';
@@ -10,8 +10,15 @@ const port = Number(process.env.PORT ?? 5290);
 const http = createServer();
 /** One line of JSON for each finished tournament match. */
 const results = process.env.RESULTS ?? fileURLToPath(new URL('../../../results.jsonl', import.meta.url));
-/** How the game runs on each player's computer, to find out why it is slow for someone. */
-const perfLog = fileURLToPath(new URL('../../../perf.log', import.meta.url));
+/** What each player's computer is, how the game runs on it and what went wrong there, to find out why it is slow for someone. */
+const perfLog = fileURLToPath(new URL('../../../perf.log', import.meta.url)), PERF_MAX = 10_000_000;
+let perfSize = 0;
+try { perfSize = statSync(perfLog).size; } catch { /* the first line makes it */ }
+/** Two files of this size at most: the full one becomes perf.old.log. */
+const savePerf = (line: string) => {
+  if ((perfSize += Buffer.byteLength(line)) > PERF_MAX) { try { renameSync(perfLog, perfLog.replace(/log$/, 'old.log')); } catch { /* tried again after as much more */ } perfSize = 0; }
+  appendFile(perfLog, line, () => { /* it is on screen too */ });
+};
 const game = new GameServer(http, (r) => {
   const line = JSON.stringify({ at: new Date().toISOString(), ...r });
   // Printed too, so the result survives a disk that cannot be written.
@@ -19,7 +26,7 @@ const game = new GameServer(http, (r) => {
   appendFile(results, line + '\n', (e) => { if (e) console.error('[result] could not be saved', e); });
 }, (line) => {
   console.log(`[perf] ${line}`);
-  appendFile(perfLog, `${new Date().toISOString()} ${line}\n`, () => { /* it is on screen too */ });
+  savePerf(`${new Date().toISOString()} ${line}\n`);
 });
 http.on('request', (req, res) => {
   const path = (req.url ?? '/').split('?')[0];

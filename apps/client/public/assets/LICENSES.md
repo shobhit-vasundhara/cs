@@ -55,6 +55,16 @@ Changed for this game: rescaled, first-person sleeves and gloves repainted per t
 | characters/ct.glb | SWAT operator | jeandiz | https://sketchfab.com/3d-models/9e82fabf26194896b5ad4a364d864eab | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | characters/t.glb | FSB Operator | jeandiz | https://sketchfab.com/3d-models/43a561e941704eefb1ab0614be4f0049 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 
-Sounds, effect textures, painted skies, signs, and these folders in textures/ are generated in code by this project: corrugated, asphalt, street, tile, shutter, box, ruin, glyph, flag, jungle, panel, deck, regolith, case, snow, iceroad, ice, paint, marble, carpet, slatwood, teak, terrazzo, and the file brick/frost.jpg.
+`sounds/sounds.bin` is cut and mixed by `tools/assets/make_sounds.mjs` from these recordings, all [CC0](https://creativecommons.org/publicdomain/zero/1.0/):
+
+| Pack | Used for | Source |
+|---|---|---|
+| Military SFX Pack v0.4 | guns, reloads, ricochets, explosions | https://hamsunqiu.itch.io/modern-military-weapons-sound-pack-38-wav-cc0 |
+| Impact Sounds (Kenney) | bullet impacts, steps on wood, snow, grass and carpet, grenade bounces | https://kenney.nl/assets/impact-sounds |
+| Fantozzi's Footsteps | steps on sand and stone | https://opengameart.org/content/fantozzis-footsteps-grasssand-stone |
+| Metal footsteps on concrete | steps on metal | https://opengameart.org/content/metal-footsteps-on-concrete |
+| 100 CC0 metal and wood SFX | bullet impacts, knife hits, grenade pins | https://opengameart.org/content/100-cc0-metal-and-wood-sfx |
+
+All other sounds, effect textures, painted skies, signs, and these folders in textures/ are generated in code by this project: corrugated, asphalt, ruin, glyph, flag, jungle, snow, iceroad, ice, paint, marble, carpet, slatwood, teak, terrazzo, and the file brick/frost.jpg.
 
 The weapon icons in `ui/` are pictures rendered from the weapon models above and carry the same licences.

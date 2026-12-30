@@ -81,7 +81,7 @@ test('lobby: online list, chat, match status and invites', () => withServer(asyn
 
 test('lobby: a new open match is announced once with its code, a private one never', () => withServer(async (base) => {
   const ann = await person(base, 'Ann'), bo = await person(base, 'Bo');
-  const create = (open: boolean) => joinGame(base, { name: 'Ann', lobby: ann.me.key, create: { map: 'de_neon', mode: 'bomb', difficulty: 'easy', bots: 0, open } });
+  const create = (open: boolean) => joinGame(base, { name: 'Ann', lobby: ann.me.key, create: { map: 'de_polar', mode: 'bomb', difficulty: 'easy', bots: 0, open } });
   const hidden = await create(false);
   await bo.wait(() => bo.last('people')?.list.some((p) => p.id === ann.me.id && p.playing));
   await new Promise((r) => setTimeout(r, 900));
@@ -90,7 +90,7 @@ test('lobby: a new open match is announced once with its code, a private one nev
   await bo.wait(() => bo.last('people')?.list.some((p) => p.id === ann.me.id && !p.playing));
 
   const g = await create(true), m = (await bo.wait(() => bo.last('opened'))).match;
-  assert.deepEqual([m.title, m.map, m.code.length], ["Ann's match", 'de_neon', 5]);
+  assert.deepEqual([m.title, m.map, m.code.length], ["Ann's match", 'de_polar', 5]);
   const h = await joinGame(base, { name: 'Bo', lobby: bo.me.key, room: m.code });
   await bo.wait(() => bo.last('matches')?.list[0]?.humans === 2);
   await new Promise((r) => setTimeout(r, 900));
@@ -171,11 +171,11 @@ test('lobby: how the game runs for a player goes to the host log only, and not t
   const lines: string[] = [];
   await withServer(async (base) => {
     const ann = await person(base, 'Ann'), bo = await person(base, 'Bo');
-    for (let i = 0; i < 6; i++) ann.send({ t: 'perf', text: `60 fps\n${i}` });
+    for (let i = 0; i < 45; i++) ann.send({ t: 'perf', text: `60 fps\n${i}` });
     ann.send({ t: 'perf', text: { a: 1 } as unknown as string });
     ann.send({ t: 'chat', text: 'done' });
     await bo.wait(() => bo.last('chat'));
-    assert.deepEqual(lines, [0, 1, 2].map((i) => `Ann (Test · Node): 60 fps${i}`));
+    assert.deepEqual(lines, Array.from({ length: 40 }, (_, i) => i).map((i) => `Ann (Test · Node): 60 fps${i}`));
     assert.ok(!bo.msgs.some((m) => JSON.stringify(m).includes('fps')));
   }, (l) => lines.push(l));
 });

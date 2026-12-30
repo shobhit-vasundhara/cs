@@ -97,11 +97,13 @@ const STEEL_WGSL = `
 	dAlbedo = mix(dAlbedo, vec3f(dot(dAlbedo, vec3f(0.3, 0.5, 0.2)) * 1.15), clamp(cold / (dAlbedo.b + 0.001) * 4.0, 0.0, 0.85));
 `;
 
-export function loadContainer(app: pc.AppBase, url: string): Promise<pc.ContainerResource> {
+/** `dress` may change the materials first: pictures it takes off are never prepared. */
+export function loadContainer(app: pc.AppBase, url: string, dress?: (m: pc.StandardMaterial) => void): Promise<pc.ContainerResource> {
   return new Promise((resolve, reject) => {
     app.assets.loadFromUrl(url, 'container', (err, asset) => {
       if (err || !asset) return reject(new Error(`${url}: ${String(err)}`));
       const res = asset.resource as pc.ContainerResource;
+      if (dress) for (const a of (res as unknown as { materials: pc.Asset[] }).materials) dress(a.resource as pc.StandardMaterial);
       compressModel(app.graphicsDevice, res).then(() => resolve(res), reject);
     });
   });

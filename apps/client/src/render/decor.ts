@@ -2,7 +2,7 @@ import * as pc from 'playcanvas';
 import type { MapDef } from '@sandline/shared/map/types.ts';
 import { groundAt } from './floor.ts';
 import { dressFittings, dressWorks } from './decor-industrial.ts';
-import { dressMoon, dressNeon, dressPolar, dressTemple } from './decor-worlds.ts';
+import { dressPolar, dressTemple } from './decor-worlds.ts';
 import { dressOffice, officeMaterials } from './decor-office.ts';
 import { buildBackdrop } from './backdrop.ts';
 import { Glow } from './glow.ts';
@@ -157,8 +157,8 @@ export function buildDecor(
   if (look.dress === 'office') dressOffice(B, G, map);
   else if (look.dress === 'works') dressWorks(B, map, world, ground);
   else if (look.dress === 'polar') { dressWorks(B, map, world, ground, G); dressPolar(B, map, world, ground); }
-  else if (look.dress !== 'town') {
-    ({ neon: dressNeon, temple: dressTemple, moon: dressMoon })[look.dress](B, G, map, world, ground);
+  else if (look.dress === 'temple') {
+    dressTemple(B, G, map, world, ground);
     dressFittings(B, map, world, G);
   } else for (const brush of map.brushes) {
     if (brush.invisible || !look.walls.has(brush.material) || brush.min.y > 0 || brush.max.y < 200) continue;
@@ -284,7 +284,7 @@ export function buildDecor(
 }
 
 /** Site letter with an arrow, sprayed on a wall. */
-function sign(app: pc.AppBase, s: NonNullable<MapDef['signs']>[number], sunAt: (x: number, y: number, z: number) => boolean, letters: 'paint' | 'light' | 'clean' = 'paint'): pc.Entity {
+function sign(app: pc.AppBase, s: NonNullable<MapDef['signs']>[number], sunAt: (x: number, y: number, z: number) => boolean, letters: 'paint' | 'clean' = 'paint'): pc.Entity {
   const c = document.createElement('canvas');
   c.width = c.height = 256;
   const g = c.getContext('2d')!;
@@ -314,7 +314,6 @@ function sign(app: pc.AppBase, s: NonNullable<MapDef['signs']>[number], sunAt: (
   m.useMetalness = true;
   m.metalness = 0;
   m.gloss = 0.1;
-  if (letters === 'light') { m.emissive = s.text === 'A' ? new pc.Color(1, 0.12, 0.05) : new pc.Color(0.08, 0.5, 1); m.emissiveIntensity = 1.6; }
   m.update();
   const e = new pc.Entity(`sign:${s.text}`), face = new pc.Entity();
   face.addComponent('render', { type: 'plane', material: m, castShadows: false, receiveShadows: false });

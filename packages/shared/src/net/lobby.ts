@@ -24,7 +24,7 @@ export type LobbyClientMsg =
   | { t: 'chat'; text: string }
   | { t: 'invite'; to: number }
   | { t: 'decline'; to: number }
-  /** How the game runs on this computer, for the log of the host. Other players never see it. */
+  /** What kind of computer this is, how the game runs on it and what went wrong, for the log of the host. Other players never see it. */
   | { t: 'perf'; text: string };
 
 export type LobbyServerMsg =

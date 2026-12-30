@@ -31,7 +31,7 @@ export class Lobby {
   /** Codes of matches already announced in the chat, oldest first. */
   private readonly announced = new Set<string>();
 
-  /** `onPerf` gets a line now and then about how the game runs for each player. */
+  /** `onPerf` gets lines about how the game runs for each player: their computer, frame rates, errors. */
   constructor(matches: () => OpenMatch[], onPerf: ((line: string) => void) | null = null) {
     this.matches = matches;
     this.onPerf = onPerf;
@@ -83,8 +83,8 @@ export class Lobby {
     if (!m.name) return;
     const now = Date.now();
     if (msg.t === 'perf') {
-      const text = cleanText(msg.text, 400);
-      if (text && allow(m.perfs, now, 3, 60_000)) this.onPerf?.(`${m.name} (${m.device}): ${text}`);
+      const text = cleanText(msg.text, 600);
+      if (text && allow(m.perfs, now, 40, 60_000)) this.onPerf?.(`${m.name} (${m.device}): ${text}`);
     } else if (msg.t === 'chat') {
       const text = cleanText(msg.text, 160);
       if (!text) return;

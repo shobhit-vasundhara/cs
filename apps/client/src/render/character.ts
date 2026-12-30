@@ -26,9 +26,8 @@ export class CharacterLibrary {
     const l = new CharacterLibrary();
     await Promise.all([
       ...(['T', 'CT'] as const).map(async (t) => {
-        const r = await loadContainer(app, `${base}/characters/${t.toLowerCase()}.glb`);
+        const r = await loadContainer(app, `${base}/characters/${t.toLowerCase()}.glb`, (m) => dress(app.graphicsDevice, m, t));
         l.res[t] = r;
-        for (const a of (r as unknown as { materials: pc.Asset[] }).materials) dress(app.graphicsDevice, a.resource as pc.StandardMaterial, t);
         l.tracks[t] = new Map((r as unknown as { animations: pc.Asset[] }).animations.map((a) => { const k = a.resource as pc.AnimTrack; return [k.name, k]; }));
       }),
       fetch(`${base}/characters/hold.json`).then(async (r) => { l.hold = (await r.json()) as Hold; }),

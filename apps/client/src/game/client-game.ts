@@ -26,7 +26,7 @@ import { Character, type CharacterLibrary, type CharacterPose } from '../render/
 import { type LightGrid, Lit } from '../render/light-grid.ts';
 import { RODS } from '../render/shadows.ts';
 import type { WeaponLibrary, WeaponModel } from '../render/weapon-models.ts';
-import { type AudioEngine, surfaceOf } from '../audio/audio-engine.ts';
+import { type AudioEngine, stepOf, surfaceOf } from '../audio/audio-engine.ts';
 import type { Hud, RadarDot } from '../ui/hud.ts';
 import { verticalFovFromCs, type Settings } from '../settings/settings.ts';
 
@@ -168,7 +168,7 @@ export class ClientGame {
       deps.audio.play('ui', null, 0.6);
     });
     input.onAction('inspect', () => deps.viewmodel.inspect(this.time));
-    deps.viewmodel.onRack = () => { if (this.net) deps.audio.play('bolt', null, 0.5, 0, 1.05); };
+    deps.viewmodel.onRack = (id) => { if (this.net) deps.audio.play(id === 'awp' ? 'bolt:awp' : WEAPONS[id].slot === 1 ? 'bolt:p' : 'bolt', null, 0.5, 0, 1.05); };
     input.onAction('flashlight', () => {
       if (!this.net?.alive) return;
       this.torch.enabled = !this.torch.enabled;
@@ -317,6 +317,8 @@ export class ClientGame {
     this.bombLight.light!.intensity = 0;
     this.torch.enabled = false;
     fx.clear();
+    // Take them off the screen as well: an offline match may stand still until the mouse is captured.
+    fx.update(0);
     for (const s of smokes) fx.smokes.add(s.at, s.age);
     viewmodel.primed();
     viewmodel.setHidden(true);
@@ -512,8 +514,8 @@ export class ClientGame {
     for (const e of this.events) this.predicted(e);
     if (n.alive) {
       const m = n.core.move, sp = Math.hypot(m.vel.x, m.vel.z);
-      if (m.landSpeed > 250) { audio.play(`step:${this.surface(m.pos)}`, null, 0.6, 0, 0.8); viewmodel.land(this.time, m.landSpeed); }
-      if (m.onGround && !m.ducked && sp > RUN_SPEED && (this.stepAcc += sp * TICK_DT) > STEP_DIST) { this.stepAcc = 0; audio.play(`step:${this.surface(m.pos)}`, null, 0.32); }
+      if (m.landSpeed > 250) { audio.play(`step:${stepOf(this.under(m.pos))}`, null, 0.6, 0, 0.8); viewmodel.land(this.time, m.landSpeed); }
+      if (m.onGround && !m.ducked && sp > RUN_SPEED && (this.stepAcc += sp * TICK_DT) > STEP_DIST) { this.stepAcc = 0; audio.play(`step:${stepOf(this.under(m.pos))}`, null, 0.32); }
     }
     this.room?.tick();
   }
@@ -527,7 +529,7 @@ export class ClientGame {
         viewmodel.onFire(this.time);
         const m = n.core.move, eye = vec3(m.pos.x, m.pos.y + m.eyeHeight, m.pos.z), def = WEAPONS[e.weapon];
         // The empty case lands a moment later.
-        const ground = this.surface(m.pos) === 'soft' ? 'shell:soft' : 'shell:hard';
+        const ground = surfaceOf(this.under(m.pos)) === 'soft' ? 'shell:soft' : 'shell:hard';
         audio.play(ground, null, 0.1, (e.weapon === 'awp' ? 0.95 : 0.42) + Math.random() * 0.08);
         // Dry clicks warn that the magazine is nearly empty.
         const left = n.core.armory.slots[n.core.armory.active]?.clip ?? 99;
@@ -575,8 +577,9 @@ export class ClientGame {
 
   private reloadSound(w: WeaponId, d: number, pos: Vec3 | null, v: number): void {
     const a = this.d.audio;
-    a.play('magout', pos, v, d * 0.2); a.play('magin', pos, v, d * 0.52);
-    if (w !== 'awp') a.play('bolt', pos, v, d * 0.68);
+    const kind = WEAPONS[w].slot === 1 ? ':p' : '';
+    a.play(`magout${kind}`, pos, v, d * 0.2); a.play(`magin${kind}`, pos, v, d * 0.52);
+    if (w !== 'awp') a.play(`bolt${kind}`, pos, v, d * 0.68);
   }
 
   // ---------------------------------------------------------------- events from the server
@@ -907,7 +910,7 @@ export class ClientGame {
       if (r.char.isSeen) r.char.setLight(this.grid, at.x, at.y + 40, at.z, r.sun, 1 - Math.exp(-dt * 10));
       if (!body || this.time - body.at < BODY_TIME) { const y = this.floor(at.x, at.y + 20, at.z); if (this.tr.normal.y > 0.7) this.shadow(r, at.x, y, at.z, r.sunIn === 6); }
       const sp = Math.hypot(v.vx, v.vz);
-      if (alive && ground && !duck && sp > RUN_SPEED && (r.step += sp * dt) > STEP_DIST) { r.step = 0; audio.play(`step:${this.surface(v)}`, v, 1.3); }
+      if (alive && ground && !duck && sp > RUN_SPEED && (r.step += sp * dt) > STEP_DIST) { r.step = 0; audio.play(`step:${stepOf(this.under(v))}`, v, 1.3); }
     }
     if (this.remotes.size > this.views.length) for (const [id, r] of this.remotes) if (!this.views.some((v) => v.id === id)) { r.char.destroy(); this.remotes.delete(id); }
   }
@@ -1113,9 +1116,10 @@ export class ClientGame {
     return this.tr.startSolid ? y : this.tr.endPos.y;
   }
 
-  private surface(p: Vec3): string {
+  /** What a player at `p` stands on. */
+  private under(p: Vec3): string {
     this.world.trace(put(P0, p.x, p.y + 2, p.z), put(P1, p.x, p.y - 8, p.z), NONE, NONE, this.tr);
-    return surfaceOf(this.tr.fraction < 1 && this.tr.brush >= 0 ? this.world.brushes[this.tr.brush].material : 'ground');
+    return this.tr.fraction < 1 && this.tr.brush >= 0 ? this.world.brushes[this.tr.brush].material : 'ground';
   }
 
   private siteAt(p: Vec3): 'A' | 'B' | '' {

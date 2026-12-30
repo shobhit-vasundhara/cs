@@ -22,19 +22,17 @@ export interface Theme {
   /** Strength of the light from the sky, 1 = as on de_dust2. */
   sky: number;
   /** Dressing on the walls: see decor.ts and its neighbours. */
-  dress: 'town' | 'works' | 'neon' | 'temple' | 'moon' | 'polar' | 'office';
+  dress: 'town' | 'works' | 'temple' | 'polar' | 'office';
   /** Under a roof everywhere: light comes from lamps alone, and the furniture blocks it. */
   indoor?: boolean;
   /** A painted sky (sky-art.ts) with its soft light. Without it: the photographed one. */
   skyArt?: SkyArt;
   ambient?: Ambient;
   /** What stands beyond the walls. */
-  beyond?: 'city' | 'jungle' | 'moon' | 'north';
+  beyond?: 'jungle' | 'north';
   weather?: WeatherKind;
-  /** Strength of the light that signs and flames throw on the map. */
-  glow?: number;
-  /** Site letters: sprayed on, or shining. */
-  letters?: 'paint' | 'light' | 'clean';
+  /** Site letters: sprayed on, or in clean colours. */
+  letters?: 'paint' | 'clean';
   /** Sand blown against the walls. */
   drifts?: boolean;
   /** Added everywhere, so that nobody can hide in a black corner. */
@@ -62,16 +60,6 @@ const INDUSTRIAL: Theme = {
   sky: 1.5, dress: 'works', floorLight: [0.14, 0.145, 0.155],
 };
 
-/** A city at night in the rain: little light from above, a lot of it from signs. */
-const NEON: Theme = {
-  haze: new pc.Color(0.13, 0.05, 0.17), fogStart: 900, fogEnd: 7000,
-  sunColor: [0.62, 0.7, 1], sunPower: 0.5,
-  walls: new Set(['tile', 'darkwall', 'shutter']), trim: 'darkwall', plinth: 12,
-  albedo: { street: [0.06, 0.06, 0.07], slab: [0.12, 0.12, 0.14], box: [0.04, 0.04, 0.05] }, wallAlbedo: [0.1, 0.11, 0.13],
-  sky: 1, skyArt: 'neon', ambient: { gain: 2.2, fill: [0.24, 0.22, 0.4], ground: [0.26, 0.2, 0.38], mute: 0.2 },
-  dress: 'neon', beyond: 'city', weather: 'rain', letters: 'light', floorLight: [0.15, 0.14, 0.21], glow: 6,
-};
-
 /** Ruins in the jungle: warm sun, green shade. */
 const TEMPLE: Theme = {
   haze: new pc.Color(0.5, 0.64, 0.5), fogStart: 700, fogEnd: 8200,
@@ -80,16 +68,6 @@ const TEMPLE: Theme = {
   albedo: { jungle: [0.06, 0.11, 0.03], flag: [0.19, 0.2, 0.13], idol: [0.24, 0.23, 0.17] }, wallAlbedo: [0.2, 0.22, 0.13],
   sky: 1, skyArt: 'temple', ambient: { gain: 2.1, fill: [0, 0.03, 0], ground: [0.26, 0.36, 0.2], mute: 0.25 },
   dress: 'temple', beyond: 'jungle', weather: 'fireflies', floorLight: [0.09, 0.115, 0.085],
-};
-
-/** No air, no haze: a hard white sun and black sky, and the cool light of the station. */
-const MOON: Theme = {
-  haze: new pc.Color(0.02, 0.022, 0.03), fogStart: 5000, fogEnd: 26000,
-  sunColor: [1, 0.98, 0.95], sunPower: 3,
-  walls: new Set(['panel', 'hull']), trim: 'hull', plinth: 12,
-  albedo: { regolith: [0.16, 0.155, 0.15], deck: [0.06, 0.065, 0.07], case: [0.34, 0.33, 0.31] }, wallAlbedo: [0.42, 0.43, 0.45],
-  sky: 1, skyArt: 'moon', ambient: { gain: 1, fill: [0.4, 0.46, 0.56], ground: [0.3, 0.3, 0.31], mute: 0.3 },
-  dress: 'moon', beyond: 'moon', letters: 'light', floorLight: [0.12, 0.13, 0.15],
 };
 
 /** Polar night over snow: blue light from above, warm light from windows and lamps. */
@@ -112,6 +90,6 @@ const OFFICE: Theme = {
   dress: 'office', indoor: true, letters: 'clean', floorLight: [0.14, 0.136, 0.127],
 };
 
-const THEMES: Record<NonNullable<MapDef['theme']>, Theme> = { desert: DESERT, industrial: INDUSTRIAL, neon: NEON, temple: TEMPLE, moon: MOON, polar: POLAR, office: OFFICE };
+const THEMES: Record<NonNullable<MapDef['theme']>, Theme> = { desert: DESERT, industrial: INDUSTRIAL, temple: TEMPLE, polar: POLAR, office: OFFICE };
 
 export function themeOf(map: MapDef): Theme { return THEMES[map.theme ?? 'desert']; }

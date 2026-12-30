@@ -43,16 +43,10 @@ const lattice = (x: number, y: number, w: number, h: number, n: number) => {
 };
 const mast = (x: number, h: number) => rect(x, FLOOR - h, 8, h + 40) + rect(x - 34, FLOOR - h - 12, 76, 14);
 const wagon = (x: number, w: number, h: number) => rect(x, FLOOR - h - 22, w, h) + rect(x + 10, FLOOR - 26, w - 20, 12) + rect(x + w, FLOOR - 34, 18, 7) + [0.13, 0.25, 0.75, 0.87].map((k) => disc(x + w * k, FLOOR - 12, 15)).join('');
-const skyscraper = (x: number, w: number, h: number) => block(x, w, h) + rect(x + w * 0.3, FLOOR - h - 34, w * 0.4, 36) + rect(x + w * 0.48, FLOOR - h - 110, 5, 80);
-/** Sign that sticks out from a wall, with `n` characters. */
-const blade = (x: number, y: number, n: number) => rect(x, y, 62, n * 52 + 16) + holes(x + 14, y + 14, 1, 1, 34, 34) + Array.from({ length: n - 1 }, (_, i) => rect(x + 14, y + 66 + i * 52, 34, 34)).join('');
-const lanterns = (x0: number, y0: number, x1: number, y1: number) => { let d = `M${x0} ${y0}Q${(x0 + x1) / 2} ${Math.max(y0, y1) + 120} ${x1} ${y1}v5Q${(x0 + x1) / 2} ${Math.max(y0, y1) + 125} ${x0} ${y0 + 5}z`; for (let i = 1; i < 9; i++) { const t = i / 9; d += disc(x0 + (x1 - x0) * t, (1 - t) ** 2 * y0 + 2 * t * (1 - t) * (Math.max(y0, y1) + 120) + t * t * y1 + 22, 17); } return d; };
 const pyramid = (x: number, w: number, h: number, n: number) => Array.from({ length: n }, (_, i) => { const k = 1 - i / (n + 1.4); return rect(x - (w * k) / 2, FLOOR - ((i + 1) * h) / n, w * k, h / n + (i ? 1 : 60)); }).join('') + rect(x - w * 0.1, FLOOR - h - 56, w * 0.2, 58) + rect(x - w * 0.13, FLOOR - h - 72, w * 0.26, 18);
 /** Jungle tree: trunk and a crown of lumps. */
 const crown = (x: number, h: number, r: number) => rect(x - r * 0.09, FLOOR - h, r * 0.18, h + 40) + [[0, 0, 0.62], [-0.55, 0.12, 0.46], [0.55, 0.1, 0.48], [-0.25, -0.3, 0.44], [0.32, -0.28, 0.42], [-0.9, 0.3, 0.27], [0.92, 0.28, 0.28]].map(([a, b, k]) => disc(x + a * r, FLOOR - h + b * r, k * r)).join('');
 const vines = (x: number, w: number, n: number) => Array.from({ length: n }, (_, i) => { const a = x + (i * w) / n, l = 70 + ((i * 67) % 130); return `M${a} -20h13Q${a + 20} ${l * 0.6} ${a + 6} ${l}Q${a - 8} ${l * 0.6} ${a} -20z`; }).join('');
-const half = (x: number, r: number) => `M${x - r} ${FLOOR + 20}v-20a${r} ${r * 0.86} 0 0 1 ${2 * r} 0v20z${holes(x - r * 0.5, FLOOR - r * 0.42, 3, r * 0.4, r * 0.2, r * 0.13)}`;
-const rocket = (x: number, h: number) => { const y = FLOOR - h; return `M${x} ${y}Q${x + 46} ${y + 70} ${x + 44} ${y + 150}V${FLOOR - 60}l40 90h-34l-12 -40h-76l-12 40h-34l40 -90V${y + 150}Q${x - 46} ${y + 70} ${x} ${y}z`; };
 const pine = (x: number, h: number) => Array.from({ length: 5 }, (_, i) => { const y = FLOOR - h + (i * h) / 6.2, w = h * (0.09 + i * 0.055); return poly(x, y, x + w, y + h / 3.6, x - w, y + h / 3.6); }).join('') + rect(x - 7, FLOOR - h * 0.1, 14, h * 0.1 + 30);
 
 /** Column that opens like a trumpet over a round bench. */
@@ -76,35 +70,17 @@ const SCENES: Record<MapId, Scene> = {
     near: sawtooth(-60, 4, 130, 210) + holes(-20, 590, 9, 50, 28, 60) + block(1120, 540, 260) + holes(1160, 550, 8, 56, 32, 70) + chimney(1220, 86, 480) + lattice(460, 540, 660, 36, 22),
     who: [['run', 880, 1.02], ['crouch', 300, 1.05]],
   },
-  de_neon: {
-    look: { sky: ['#0d0b2a', '#2b1257', '#7a1f8c', '#f0459a'], sun: '#ffd1f0', far: '#43206f', near: '#170f35', ground: '#0d0a22', ink: '#07051a', tone: '#2a1650', lit: '#38e4ff' }, at: [820, 400, 140],
-    far: skyscraper(60, 150, 470) + skyscraper(230, 110, 330) + skyscraper(380, 170, 560) + skyscraper(580, 90, 300) + skyscraper(960, 120, 400) + skyscraper(1100, 160, 600) + skyscraper(1290, 110, 360) + skyscraper(1430, 180, 500),
-    near: `${block(-60, 300, 420)}${holes(-20, 390, 5, 48, 26, 30)}${holes(-20, 450, 5, 48, 26, 30)}${blade(262, 380, 5)}${block(1330, 340, 460)}${holes(1370, 350, 5, 50, 28, 30)}${holes(1370, 410, 5, 50, 28, 30)}${blade(1262, 350, 6)}${wall(240, 1100, 60)}${lanterns(300, 330, 1240, 300)}`,
-    who: [['sniper', 330, 1.05], ['run', 850, 0.92]],
-  },
   de_temple: {
     look: { sky: ['#0f4a4a', '#2f7d63', '#8db866', '#f0e08a'], sun: '#fffbd6', far: '#3c7a56', near: '#143f37', ground: '#0c2a27', ink: '#071a1a', tone: '#1f4a3c', lit: '#e3e58c' }, at: [800, 330, 135],
     far: pyramid(800, 860, 400, 8) + pyramid(210, 360, 190, 5) + pyramid(1400, 420, 220, 5),
     near: `${crown(60, 470, 210)}${crown(1560, 500, 230)}${crown(300, 300, 120)}${crown(1290, 320, 130)}${vines(-20, 420, 9)}${vines(1210, 420, 9)}${block(-40, 260, 120)}${block(1400, 260, 140)}`,
     who: [['crouch', 330, 1.12], ['rifle', 900, 1.05, true]],
   },
-  de_moonbase: {
-    look: { sky: ['#05060f', '#0a1024', '#101c3c', '#1b3f7a'], sun: '#8fd0ff', far: '#59617a', near: '#2a3047', ground: '#141829', ink: '#080a14', tone: '#39415c', lit: '#ffb46b' }, at: [1080, 300, 150],
-    far: `M-20 760L120 610L260 690L430 560L640 700L820 620L1010 710L1200 590L1400 690L1620 570V920H-20z${rocket(560, 460)}`,
-    near: `${half(210, 230)}${half(1330, 260)}${half(760, 130)}${rect(420, 690, 700, 90)}${mast(1010, 330)}M960 430a56 56 0 0 0 108 0z${mast(60, 300)}`,
-    who: [['sniper', 260, 1.02], ['crouch', 960, 1.1, true]],
-  },
   de_polar: {
     look: { sky: ['#081a33', '#0d3b56', '#16756f', '#62d69a'], sun: '#eafff2', far: '#3a6f8c', near: '#173550', ground: '#dbe8f2', ink: '#0a1626', tone: '#27435c', lit: '#eaf4ff' }, at: [900, 360, 120],
     far: 'M-20 760L150 520L280 620L470 400L700 640L860 540L1030 660L1230 430L1420 610L1620 480V920H-20z',
     near: `${pine(40, 330)}${pine(170, 250)}${pine(1420, 300)}${pine(1550, 380)}${wagon(230, 400, 160)}${wagon(652, 300, 130)}${wagon(1000, 340, 165)}${mast(960, 420)}${rect(-20, 758, 1660, 7)}`,
     who: [['run', 420, 1.05], ['rifle', 1000, 0.98, true]],
-  },
-  de_office: {
-    look: { sky: ['#2a211d', '#5c4334', '#a87c55', '#e2bd8a'], sun: '#fff3d6', far: '#7d5b43', near: '#3a2a24', ground: '#1d1513', ink: '#120d0c', tone: '#493429', lit: '#ffd79a' }, at: [800, 380, 145],
-    far: `${rect(-20, 120, 1640, 16)}${holes(60, 230, 4, 130, 84, 300)}${holes(1040, 230, 4, 130, 84, 300)}${block(-20, 1640, 96)}`,
-    near: `${rect(-20, -20, 1640, 90)}${trumpet(290, 170, 660)}${trumpet(1330, 170, 660)}${desk(500, 260)}${desk(850, 260)}`,
-    who: [['crouch', 180, 1.08], ['rifle', 900, 1.05, true]],
   },
   de_office2: {
     look: { sky: ['#1f2024', '#3f4148', '#8a7a66', '#e6cfa6'], sun: '#fff6e2', far: '#6d5a48', near: '#2f2a28', ground: '#191615', ink: '#100e0d', tone: '#463a31', lit: '#ffe0ad' }, at: [800, 400, 135],

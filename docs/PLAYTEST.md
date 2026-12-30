@@ -53,3 +53,5 @@ Run `npm run host`. Open the game in two browsers, enter a name in each, and cli
 - [ ] Find Servers: type the address of the host, for example `192.168.1.20`, and press Connect.
 - [ ] Hosted match: with three browsers, only the creator's P starts the match, and only once both sides have a player. Turn off one player's network for 20 seconds: the page returns by itself and the next round has waited. The result is in `results.jsonl`.
 - [ ] Closing one browser removes that player and a bot takes the place.
+- [ ] Every gun sounds different, near and far. Steps change on sand, stone, wood, metal, snow, grass and carpet. A pistol reload sounds lighter than a rifle reload.
+- [ ] Open `/?perftest` on a Windows computer and leave the window in front. It ends by itself after all five maps, and `perf.log` has a `play` line for each map and no `error` or `crash` line.

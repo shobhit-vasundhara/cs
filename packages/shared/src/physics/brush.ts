@@ -1,7 +1,7 @@
 import { type Vec3, vec3, cross, dot } from '../math/vec3.ts';
 
 /** Materials that ring, throw sparks and let rifle rounds through when thin. */
-export const METALS: ReadonlySet<string> = new Set(['metal', 'plate', 'steel', 'rust', 'yellow', 'cladding', 'roofing', 'blue', 'red', 'green', 'blueframe', 'redframe', 'greenframe', 'box', 'case', 'shutter', 'panel', 'hull', 'deck', 'pod', 'podframe', 'tank', 'tankframe', 'frostclad']);
+export const METALS: ReadonlySet<string> = new Set(['metal', 'plate', 'steel', 'rust', 'yellow', 'cladding', 'roofing', 'blue', 'red', 'green', 'blueframe', 'redframe', 'greenframe', 'frostclad']);
 
 /** Half-space n·p <= d is solid. Normal points outward. */
 export interface Plane {

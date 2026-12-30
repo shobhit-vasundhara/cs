@@ -28,7 +28,7 @@ function canCompress(device: pc.GraphicsDevice): boolean {
 const SAMPLING = { minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_LINEAR, anisotropy: 8 };
 
 /** Block-compressed texture from an image, or null when this device or browser cannot. */
-async function compress(device: pc.GraphicsDevice, src: Blob | ImageBitmap, kind: TexKind, flip: boolean, name: string, wrap: { u: number; v: number }): Promise<pc.Texture | null> {
+export async function compress(device: pc.GraphicsDevice, src: Blob | ImageBitmap, kind: TexKind, flip: boolean, name: string, wrap: { u: number; v: number }): Promise<pc.Texture | null> {
   if (!canCompress(device)) return null;
   const all = pool(), id = nextId++;
   const d = await new Promise<Done | null>((ok) => { waiting.set(id, ok); all[id % all.length].postMessage({ id, src, kind, flip } satisfies Job); });
@@ -61,7 +61,10 @@ export async function loadTexture(device: pc.GraphicsDevice, url: string, kind: 
 
 export const MAPS = ['diffuseMap', 'normalMap', 'glossMap', 'metalnessMap', 'aoMap', 'emissiveMap', 'opacityMap', 'specularMap', 'specularityFactorMap', 'clearCoatMap', 'clearCoatGlossMap', 'clearCoatNormalMap', 'sheenMap', 'sheenGlossMap', 'refractionMap', 'thicknessMap'] as const;
 
-/** Swap the pictures of a loaded glTF model for compressed ones, before the graphics card has seen the originals. */
+/**
+ * Swap the pictures of a loaded glTF model for compressed ones, before the graphics card has seen the originals, and let
+ * go of its file. The engine's meshes and clips are only views into that file, so a single one would keep all of it.
+ */
 export async function compressModel(device: pc.GraphicsDevice, res: pc.ContainerResource): Promise<void> {
   const mats = (res as unknown as { materials: pc.Asset[] }).materials.map((a) => a.resource as unknown as Record<string, unknown> & pc.StandardMaterial);
   const uses = new Map<pc.Texture, { kind: TexKind; at: [pc.StandardMaterial, string][] }>();
@@ -81,27 +84,43 @@ export async function compressModel(device: pc.GraphicsDevice, res: pc.Container
     if (!small) return;
     for (const [m, k] of at) (m as unknown as Record<string, unknown>)[k] = small;
     for (const a of (res as unknown as { textures: pc.Asset[] }).textures) if (a.resource === t) a.resource = small;
+    t.setReleaseSourceAfterUpload();
     t.destroy();
   }));
   for (const m of mats) m.update();
+  const shown = new Set<unknown>(mats.flatMap((m) => MAPS.map((k) => m[k])));
   for (const a of (res as unknown as { textures: pc.Asset[] }).textures) {
-    (a.resource as pc.Texture).setReleaseSourceAfterUpload();
+    const t = a.resource as pc.Texture;
+    t.setReleaseSourceAfterUpload();
+    // Never drawn, so it would wait for its upload for ever.
+    if (!shown.has(t)) t.destroy();
     // The picture as it was in the file, which the loader keeps.
     const file = a.file as { contents?: ArrayBuffer | null } | null;
     if (file) file.contents = null;
   }
+  const { renders, animations } = res as unknown as { renders: pc.Asset[]; animations: pc.Asset[] };
+  for (const r of renders) for (const mesh of (r.resource as { meshes?: pc.Mesh[] }).meshes ?? []) dropMesh(mesh);
+  for (const a of animations) {
+    const { _inputs, _outputs } = a.resource as unknown as Record<'_inputs' | '_outputs', { _data: Float32Array }[]>;
+    for (const d of [..._inputs, ..._outputs]) if (d._data.byteLength < d._data.buffer.byteLength) d._data = d._data.slice();
+  }
+}
+
+/** Forget the shape of a mesh that the graphics card holds. */
+function dropMesh(mesh: pc.Mesh): void {
+  const m = mesh as unknown as { skin: pc.Skin | null; boneAabb: unknown; _initBoneAabbs(morphs: null): void };
+  // Worked out from the corners when it is first needed, which would be too late.
+  if (m.skin && !m.boneAabb) m._initBoneAabbs(null);
+  // The engine still asks for the size when it frees a buffer.
+  for (const b of [mesh.vertexBuffer, mesh.indexBuffer[0]]) if (b) (b as unknown as { storage: { byteLength: number } }).storage = { byteLength: b.numBytes };
 }
 
 /** Give back the memory of what the graphics card holds by now. For things that never change and that no code reads again. */
-export function dropCopies(root: pc.Entity, textures: Iterable<pc.Texture>): void {
+export function dropCopies(root: pc.Entity | null, textures: Iterable<pc.Texture>): void {
   for (const t of textures) {
     const { _needsUpload, _levels } = t as unknown as { _needsUpload: boolean; _levels: unknown[] | null }, src = _levels?.[0];
     if (!_needsUpload && src instanceof HTMLCanvasElement) src.width = src.height = 0;
     t.setReleaseSourceAfterUpload();
   }
-  for (const r of root.findComponents('render') as pc.RenderComponent[]) for (const { mesh } of r.meshInstances) {
-    if (!mesh) continue;
-    // The engine still asks for the size when it frees a buffer.
-    for (const b of [mesh.vertexBuffer, mesh.indexBuffer[0]]) if (b) (b as unknown as { storage: { byteLength: number } }).storage = { byteLength: b.numBytes };
-  }
+  for (const r of (root?.findComponents('render') ?? []) as pc.RenderComponent[]) for (const { mesh } of r.meshInstances) if (mesh) dropMesh(mesh);
 }

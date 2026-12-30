@@ -1,6 +1,6 @@
 # Sandline
 
-A multiplayer tactical FPS that runs in the browser. Movement, gun handling and rounds are modelled on Counter-Strike. The maps, code and sounds are original; models and textures are CC0 or CC BY (see [credits](apps/client/public/assets/LICENSES.md)).
+A multiplayer tactical FPS that runs in the browser. Movement, gun handling and rounds are modelled on Counter-Strike. The maps and code are original; models, textures and recorded sounds are CC0 or CC BY (see [credits](apps/client/public/assets/LICENSES.md)).
 
 ## Play
 
@@ -38,12 +38,9 @@ Maps, chosen in Play Now, Create Server and Practice, or with `/map` during a ma
 
 - **de_dust2** (default) follows the classic desert layout: long doors, catwalk and short to A, upper and lower tunnels to B, mid doors to the CTs.
 - **de_foundry** is a small steelworks for close fights, half as long and wide as de_dust2. A casting hall in the middle has a door on every side and a walkway above that leads over A in the container yard. B is the boiler room; store rooms and an alley go around.
-- **de_neon** is a night market in the rain, lit by its signs, with a strong middle: from the hollow of mid, a short passage leads to B and a connector to A. Ramp and palace also lead to A, apartments to B.
 - **de_temple** is a ruined city in the jungle. One winding lane decides B; mid, the arch and the apartments open on A.
-- **de_moonbase** is a station on the moon with three even lanes. Holding the wide middle opens a side door into each site.
 - **de_polar** is two snowed-in goods yards side by side under the northern lights, full of wagons, with doors between them for quick changes of site.
-- **de_office** is the floor of a real company, lit by lamps alone: the hall with the round desks is B, the lounge with the tree columns is A, and rows of desks fill mid. A cabin and a meeting room lead from mid to the long corridors.
-- **de_office2** is the same office as one straight line, its left and right sides alike: entry and lounge, four cabins, desk rows, and the desk shaped like a lying 8 at the end. The first cabin on the left is A, the first on the right is B.
+- **de_office2** is the floor of a real company as one straight line, lit by lamps alone, its left and right sides alike: entry and lounge, four cabins, desk rows, and the desk shaped like a lying 8 at the end. The first cabin on the left is A, the first on the right is B.
 
 Your team is announced at spawn and carries green arrows. The score is at the top, and in detail on Tab. Enemies have a red outline, only where you can see them. While dead, or as a spectator (M, then 6), Mouse 1 and 2 switch player and Space switches between first person, third person and free camera. The free camera is not available online while your teammates are alive.
 
@@ -69,7 +66,16 @@ In a match from Play Now nobody is the host: there `/map`, `/mode`, `/restart` a
 - In the browser settings under System, "Use graphics acceleration when available" must be on.
 - Play the built game (`npm run host`), not the development server. The server warns at the start when the build is older than the source; run `npm run build` then.
 - Keep "Keep the frame rate steady" on in the video settings. It takes away pixels and effects when the computer falls behind.
-- The server prints a `[perf]` line for each player after 15 seconds of an online match and then every minute, and adds it to `perf.log`: frame rate, late frames, script time, graphics card, resolution and ping. High script time means the processor is the slow part; low script time with a low frame rate means the graphics card is, or that the browser uses the wrong one.
+- To check a computer without playing, open `http://<address>:5290/?perftest` on it and leave the window in front for about two minutes. Bots play on every map, and the results go to the log below.
+- The server prints `[perf]` lines about every player's computer and adds them to `perf.log` next to this file (the full one becomes `perf.old.log` at 10 MB). Other players never see them. The lines are:
+  - `system`: Windows version, browser, processor threads, memory, graphics card, and why WebGPU is not used. `NO GRAPHICS CARD` means that graphics acceleration is off.
+  - `start`, `map`: how long loading took, and how much memory the page holds.
+  - `look`: how long one picture took in each quality that was tried at the start, and which one was chosen.
+  - `play`: after 15 seconds of a match and then every minute, see below. `adjust`: the quality was changed during play.
+  - `freeze`: the picture stood still for more than 150 ms, and which script or what else was the reason.
+  - `error`, `warning`, `crash`: anything that failed, also when the game does not start at all.
+- Browsers offer WebGPU only on https and on localhost. A computer that joins over `http://192.168…` therefore uses WebGL 2, which the game supports fully.
+- A `play` line has frame rate, late frames, script time, graphics card, resolution, ping and memory. High script time means the processor is the slow part; low script time with a low frame rate means the graphics card is, or that the browser uses the wrong one.
 
 ## Develop
 
@@ -86,7 +92,7 @@ npm run bake        # light on the maps; run it after changing a map, its dressi
 - `apps/client`: PlayCanvas client.
 - `tools/assets`: Blender scripts that convert the source models.
 
-To add a map, describe its grid, floors and cover like `packages/shared/src/map/de-moonbase.ts` does (`map/layout.ts` builds it), list it in `map/index.ts`, give it a poster in `apps/client/src/ui/poster.ts` and a 480 x 270 screenshot in `apps/client/public/assets/maps/<name>.jpg`, and run `npm run bake -- <name>`. Its look (fog, sun, wall dressing) comes from `apps/client/src/render/themes.ts`. The tests check spawns, routes and light of every listed map.
+To add a map, describe its grid, floors and cover like `packages/shared/src/map/de-temple.ts` does (`map/layout.ts` builds it), list it in `map/index.ts`, give it a poster in `apps/client/src/ui/poster.ts` and a 480 x 270 screenshot in `apps/client/public/assets/maps/<name>.jpg`, and run `npm run bake -- <name>`. Its look (fog, sun, wall dressing) comes from `apps/client/src/render/themes.ts`. The tests check spawns, routes and light of every listed map.
 
 Dev URL parameters: `?nomenu`, `?map=de_foundry|dev_range`, `?gfx=webgl2|webgpu`.
 

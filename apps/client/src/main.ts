@@ -1,10 +1,11 @@
 import * as pc from 'playcanvas';
 import { buildDevRange } from '@sandline/shared/map/dev-range.ts';
 import { RULES } from '@sandline/shared/game/rules.ts';
-import { DEFAULT_MAP, getMap, mapId, type MapId } from '@sandline/shared/map/index.ts';
+import { DEFAULT_MAP, getMap, mapId, MAPS, type MapId } from '@sandline/shared/map/index.ts';
 import { SettingsStore } from './settings/settings.ts';
 import { createDevice, isSoftware } from './render/device.ts';
-import { endCompression } from './render/textures.ts';
+import { dropCopies, endCompression } from './render/textures.ts';
+import { fxAtlas, loadFxAtlas } from './render/fx-textures.ts';
 import { setupLighting, canvasShare } from './render/scene-setup.ts';
 import { ViewModel } from './render/viewmodel.ts';
 import { Effects } from './render/effects.ts';
@@ -12,7 +13,6 @@ import { PostFx } from './render/post.ts';
 import { CharacterLibrary } from './render/character.ts';
 import { WeaponLibrary } from './render/weapon-models.ts';
 import { Atmosphere } from './render/atmosphere.ts';
-import { themeOf } from './render/themes.ts';
 import { Worlds } from './render/world.ts';
 import { openLocal, openSocket } from './net/transport.ts';
 import { FpsCamera } from './camera/fps-camera.ts';
@@ -22,6 +22,8 @@ import { AudioEngine } from './audio/audio-engine.ts';
 import { chooseLook, Governor, measureFrame, measureScreen, type Look } from './perf/governor.ts';
 import { PerfMonitor } from './perf/perf-monitor.ts';
 import { PerfReport } from './perf/perf-report.ts';
+import { FreezeWatch, GameLog, watchCrash, watchErrors } from './perf/game-log.ts';
+import { describeSystem } from './perf/system.ts';
 import { PerfPanel } from './ui/perf-panel.ts';
 import { Hud } from './ui/hud.ts';
 import { Lobby } from './net/lobby.ts';
@@ -33,14 +35,17 @@ import { checkCompatibility, showFatal } from './ui/compat.ts';
 import { LoadingScreen } from './ui/loading.ts';
 
 const ASSETS = `${import.meta.env.BASE_URL}assets`;
+/** How long the performance test watches each map. */
+const TEST_SECONDS = 20;
 
 /**
  * After sleep, a driver update or a crash the graphics card forgets everything. Light and models would come back black,
  * so the page starts over; the address leads back to the match. Twice within a minute means that it would not help.
  */
-function startOverWhenLost(device: pc.GraphicsDevice): void {
+function startOverWhenLost(device: pc.GraphicsDevice, log: GameLog): void {
   const KEY = 'sandline.lost';
   device.on('devicelost', () => {
+    log.add('error', 'the graphics card was lost', true);
     let before = 0;
     try { before = Number(sessionStorage.getItem(KEY)) || 0; sessionStorage.setItem(KEY, String(Date.now())); } catch { /* not kept */ }
     if (Date.now() - before < 60_000) { showFatal('The graphics card stopped working', ['Close other programs that use it, then reload the page.', 'If it happens again, update the graphics driver.']); return; }
@@ -51,8 +56,15 @@ function startOverWhenLost(device: pc.GraphicsDevice): void {
 }
 
 async function boot(): Promise<void> {
+  const lobby = new Lobby(), log = new GameLog((text) => { if (lobby.online) lobby.send({ t: 'perf', text }); return lobby.online; }), crash = watchCrash();
+  watchErrors(log);
+  setInterval(() => log.flush(), 500);
+  if (crash.before) log.add('crash', `the page before this one ended without closing: ${crash.before}`);
+  /** For a computer on which the game does not start: the host should still hear of it. */
+  const giveUp = (why: string) => { log.add('error', `${why} | ${navigator.userAgent}`); lobby.setName(new SettingsStore().get().name || 'New player'); };
   const missing = checkCompatibility();
   if (missing.length) {
+    giveUp(`cannot run the game, missing ${missing.join(', ')}`);
     showFatal('This browser cannot run the game', ['Missing: ' + missing.join(', '), 'Use a current Chrome, Edge, Firefox or Safari.']);
     return;
   }
@@ -64,11 +76,15 @@ async function boot(): Promise<void> {
   try {
     info = await createDevice(canvas, store.get().gfx);
   } catch (e) {
+    giveUp(`could not start the renderer: ${String(e)}`);
     showFatal('Could not start the renderer', ['Neither WebGPU nor WebGL 2 could be initialised.', String(e)]);
     return;
   }
 
-  startOverWhenLost(info.device);
+  startOverWhenLost(info.device, log);
+  /** Seconds since the page was opened, at each step. */
+  const steps: string[] = [], step = (what: string) => { steps.push(`${what} ${(performance.now() / 1000).toFixed(1)}`); };
+  step('renderer');
 
   const app = new pc.AppBase(canvas);
   const opts = new pc.AppOptions();
@@ -87,6 +103,7 @@ async function boot(): Promise<void> {
   const first = import.meta.env.DEV && wanted === 'dev_range' ? buildDevRange() : getMap(wanted ? mapId(wanted) : q.has('room') ? DEFAULT_MAP : store.get().map);
   progress('Loading map', 0);
   const world = await worlds.show(first, (k) => progress('Loading map', k * 0.5));
+  step('map');
   const camera = new FpsCamera(app);
   progress('Loading models', 0.55);
   let weapons: WeaponLibrary, characters: CharacterLibrary, viewmodel: ViewModel;
@@ -94,12 +111,15 @@ async function boot(): Promise<void> {
     [weapons, characters] = await Promise.all([
       WeaponLibrary.load(app, ASSETS, (d, t) => progress('Loading weapons', 0.55 + (d / t) * 0.35)),
       CharacterLibrary.load(app, ASSETS),
+      loadFxAtlas(info.device),
     ]);
     viewmodel = await ViewModel.load(app, camera.entity, weapons, ASSETS);
   } catch (e) {
+    giveUp(`could not load the models: ${String(e)}`);
     showFatal('Could not load the game models', ['Check your connection and reload the page.', String(e)]);
     return;
   }
+  step('models');
   worlds.layers = [pc.LAYERID_WORLD, viewmodel.layerId];
   world.sun.light!.layers = worlds.layers;
   const fx = new Effects(app, camera.entity);
@@ -114,6 +134,10 @@ async function boot(): Promise<void> {
   const perf = new PerfPanel(document.getElementById('perf')!, monitor, info.type, info.renderer);
   const devNoMenu = import.meta.env.DEV && q.has('nomenu');
 
+  /** Set while the game tests itself: see `selfTest`. */
+  let testing = false;
+  /** Runs without the mouse. */
+  const free = () => devNoMenu || testing, live = () => input.locked || testing;
   input.unlocked = devNoMenu;
   // Ctrl is crouch, and on Windows and Linux Ctrl+W closes the tab: ask first when that is what just happened.
   window.addEventListener('beforeunload', (e) => { if (game.net && input.locked && input.isHeld('duck')) e.preventDefault(); });
@@ -123,24 +147,25 @@ async function boot(): Promise<void> {
   const useMap = async (id: MapId) => {
     const map = getMap(id);
     if (worlds.current?.map === map) return;
-    const fresh = !worlds.has(map);
+    const fresh = !worlds.has(map), from = performance.now();
+    covered = false;
     if (fresh) { ready = false; app.autoRender = true; loading.show(id); progress('Loading map', 0); }
     try {
       game.setWorld(await worlds.show(map, (k) => progress('Loading map', k * 0.85)));
       if (fresh) { await game.warmUp((k) => progress('Preparing effects', 0.85 + k * 0.15)); endCompression(); worlds.trim(); await tune(); }
+      log.add('map', `${id} ready after ${((performance.now() - from) / 1000).toFixed(1)} s${covered || document.hidden ? ' (the window was covered)' : ''} | ${memory()}`);
     } catch (e) {
       console.error('[map]', e);
       throw new Error('Could not load the map. Check your connection and try again.');
     } finally { ready = true; loading.hide(); }
   };
 
-  const lobby = new Lobby();
   const play = async (r: PlayRequest) => {
     const name = store.get().name || 'Player';
     audio.start();
     if (r.kind === 'offline') {
       // Take the pointer now, while the click still counts as a user gesture.
-      if (!input.locked) void input.requestLock();
+      if (!input.locked && !testing) void input.requestLock();
       await useMap(r.options.map);
       const { transport, room } = openLocal(getMap(r.options.map), r.options);
       await game.start(transport, { name, team: r.team }, room, useMap);
@@ -158,8 +183,8 @@ async function boot(): Promise<void> {
       history.replaceState(null, '', `?room=${game.net!.room}`);
     }
     menu.setInGame(true);
-    if (!input.locked) await input.requestLock();
-    menu.setOpen(!input.locked && !devNoMenu);
+    if (!input.locked && !testing) await input.requestLock();
+    menu.setOpen(!input.locked && !free());
   };
   /** Counts up whenever the player chooses something, which ends an automatic return. */
   let choice = 0;
@@ -180,6 +205,7 @@ async function boot(): Promise<void> {
   };
   const leave = () => {
     game.stop();
+    crash.note('in the menu');
     input.exitLock();
     if (new URLSearchParams(location.search).has('room')) history.replaceState(null, '', location.pathname);
     menu.setInGame(false);
@@ -204,6 +230,7 @@ async function boot(): Promise<void> {
   input.onAction('chat', () => chat.show(false));
   input.onAction('teamchat', () => chat.show(true));
 
+  let lastPace = '';
   const auto = new Governor(() => {
     const s = store.get();
     // Moving the window to another screen can change how many pixels it has.
@@ -211,6 +238,9 @@ async function boot(): Promise<void> {
     app.resizeCanvas();
     post.apply(s.quality, share * s.resolutionScale * auto.scale, samples);
     game.setDetail(auto.detail);
+    const now = `sharpness ${Math.round(auto.scale * 100)}% detail ${3 - auto.detail}/3`;
+    if (game.net && live() && now !== lastPace) log.add('adjust', `${now} (was ${lastPace})`);
+    lastPace = now;
   });
   /**
    * Behind the loading screen: draw the map as fast as possible and see how long one picture takes. A weak graphics card
@@ -231,8 +261,10 @@ async function boot(): Promise<void> {
     if (info.type === 'webgpu') { all.splice(1, 1); all[1].samples = 4; }
     const looks = low ? all.filter((l) => l.plain) : all;
     const show = (look: Look, scale: number) => { plain = look.plain; samples = look.samples; worlds.setLite(plain); auto.reset(scale, 0, pace); };
-    const { look, scale } = s.autoScale ? await chooseLook(looks, budget, (l, k) => { show(l, k); return measureFrame(app); }) : { look: looks[0], scale: 1 };
+    const name = (l: Look) => `${l.plain ? 'plain' : 'fine'} ${l.samples}x`, tried: string[] = [];
+    const { look, scale } = s.autoScale ? await chooseLook(looks, budget, async (l, k) => { show(l, k); const ms = await measureFrame(app); tried.push(`${name(l)} ${k * 100}% ${ms.toFixed(1)} ms`); return ms; }) : { look: looks[0], scale: 1 };
     show(look, scale);
+    log.add('look', `${name(look)} at ${Math.round(scale * 100)}% for ${worlds.current?.map.name}, ${info.device.width}x${info.device.height} ${s.quality}, screen ${Math.round(1000 / pace)} Hz, budget ${budget.toFixed(1)} ms | ${tried.join(', ') || 'not measured, the setting is off'}`);
     if (plain !== before) await game.warmUp(() => {});
     auto.reset(scale, 0, pace);
   };
@@ -254,13 +286,51 @@ async function boot(): Promise<void> {
   applySettings();
   viewmodel.setHidden(true);
 
-  input.onLock((locked) => menu.setOpen(!locked && !devNoMenu));
+  input.onLock((locked) => menu.setOpen(!locked && !free()));
   input.onAction('perf', () => store.update({ showPerf: !store.get().showPerf }));
   menu.setOpen(!devNoMenu);
 
+  /** What the page holds: script memory (Chrome and Edge), and pictures and shapes on the graphics card. */
+  const memory = () => {
+    const heap = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
+    return `${heap ? `script ${Math.round(heap.usedJSHeapSize / 1e6)} MB, ` : ''}graphics ${Math.round(app.stats.vramTotalBytes / 1e6)} MB`;
+  };
+  const about = () => {
+    const g = info.device;
+    return `${worlds.current?.map.name} ${game.room ? 'offline' : `ping ${Math.round(game.net?.rtt ?? 0)}`} | ${info.type} ${info.renderer.slice(0, 90)} | ${g.width}x${g.height} dpr ${devicePixelRatio} ${store.get().quality} sharpness ${Math.round(auto.scale * 100)}% edges ${samples} detail ${3 - auto.detail}/3${plain ? ' plain' : ''} | ${memory()}`;
+  };
+  /**
+   * The page was opened with ?perftest: a match between bots on every map, watched for a while, so that the log of the
+   * server tells how this computer copes. Nobody has to play.
+   */
+  const selfTest = async () => {
+    testing = true;
+    lobby.setName(store.get().name || 'Test');
+    report.period = TEST_SECONDS * 2000;
+    menu.setOpen(false);
+    for (const [i, m] of MAPS.entries()) {
+      const note = `Performance test, map ${i + 1} of ${MAPS.length}. Keep this window in front.`;
+      try {
+        await play({ kind: 'offline', team: 'auto', options: { map: m.id, mode: 'tdm', difficulty: 'normal', bots: 9, open: false } });
+        hud.chat('', '', note, false);
+        await new Promise((r) => setTimeout(r, TEST_SECONDS * 1000));
+        report.tell(about());
+      } catch (e) { log.add('error', `${m.id}: ${String(e)}`); }
+    }
+    testing = false;
+    report.period = 60_000;
+    leave();
+    log.add('test', 'finished');
+    menu.message('The performance test is finished. The results are in perf.log on the server.');
+  };
+
   // Motion follows the display's own clock. The time at which a frame's script happens to run wanders by some
   // milliseconds, and moving the picture by that much more or less each frame shows as a fine stutter.
-  const report = new PerfReport((text) => lobby.send({ t: 'perf', text }));
+  const report = new PerfReport((text) => { log.add('play', text); crash.note(`in play, ${text}`); }), freezes = new FreezeWatch(log);
+  report.onFreeze = (now, ms, cpu) => freezes.froze(now, ms, cpu, `${worlds.current?.map.name} ${memory()}`);
+  /** Browsers stop drawing while another window or tab covers the page, and loading waits for that too. */
+  let covered = document.hidden;
+  document.addEventListener('visibilitychange', () => { report.pause(); covered ||= document.hidden; });
   let clock = performance.now();
   app.maxDeltaTime = 0.25;
   let frameStart = 0;
@@ -271,14 +341,11 @@ async function boot(): Promise<void> {
     frameStart = now;
     monitor.beginFrame(now, lastCpu);
     const ticks = game.ticks;
-    game.frame(clock, input.locked || devNoMenu);
+    game.frame(clock, input.locked || free());
     // Behind the menu the map is only a backdrop: 30 frames a second leave the processor alone.
-    if (ready && game.net && input.locked && store.get().autoScale) auto.frame(now, lastCpu, game.calm);
-    if (ready && game.net && input.locked) report.frame(now, lastCpu, () => {
-      const g = info.device, heap = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
-      return `${worlds.current?.map.name} ${game.room ? 'offline' : `ping ${Math.round(game.net?.rtt ?? 0)}`} | ${info.type} ${info.renderer.slice(0, 90)} | ${g.width}x${g.height} dpr ${devicePixelRatio} ${store.get().quality} sharpness ${Math.round(auto.scale * 100)}% edges ${samples} detail ${3 - auto.detail}/3${plain ? ' plain' : ''}${heap ? ` | heap ${Math.round(heap.usedJSHeapSize / 1e6)} MB` : ''}`;
-    });
-    const idle = ready && !input.locked && !devNoMenu && (!game.net || !!game.room);
+    if (ready && game.net && live() && store.get().autoScale) auto.frame(now, lastCpu, game.calm);
+    if (ready && game.net && live()) report.frame(now, lastCpu, about); else report.pause();
+    const idle = ready && !input.locked && !free() && (!game.net || !!game.room);
     app.autoRender = !idle;
     if (idle && now - drawnAt > 30) { app.renderNextFrame = true; drawnAt = now; }
     monitor.simTicks += game.ticks - ticks;
@@ -296,10 +363,17 @@ async function boot(): Promise<void> {
   await game.warmUp((k) => progress('Preparing effects', 0.92 + k * 0.08));
   endCompression();
   worlds.trim();
+  dropCopies(null, [fxAtlas(info.device)]);
+  step('effects');
   await tune();
+  step('ready');
   loading.hide();
   if (isSoftware(info.renderer)) menu.message('Your browser is drawing without the graphics card, so the game will be slow. Turn on "Use graphics acceleration when available" in the browser settings under System, then restart the browser.');
   ready = true;
+  crash.note('in the menu');
+  log.add('system', await describeSystem(info));
+  log.add('start', `seconds until ${steps.join(', ')}${covered ? ' (the window was covered)' : ''} | ${memory()}`);
+  if (q.has('perftest')) void selfTest();
 
   if (import.meta.env.DEV) {
     (window as unknown as { __game: unknown }).__game = { app, game, input, monitor, device: info, post, play, auto, measureFrame, measureScreen, worlds, tune, viewmodel, fx, camera, store, atmosphere, menu, lobby };

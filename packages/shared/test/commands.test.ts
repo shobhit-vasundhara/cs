@@ -35,7 +35,7 @@ test('commands: reading a line, a map, a name and a side', () => {
   assert.equal(parseCommand('!RR')?.name, 'restart');
   assert.equal(parseCommand('/nonsense')?.name, '');
   for (const talk of ['!', '!!', 'gg /map', '/ 2', '!?!']) assert.equal(parseCommand(talk), null, talk);
-  assert.deepEqual(['dust', 'Dust II', 'de_dust2', 'NEON', 'pol', 'office', 'office 2', 'nowhere', ''].map((t) => findMap(t)?.id), ['de_dust2', 'de_dust2', 'de_dust2', 'de_neon', 'de_polar', 'de_office', 'de_office2', undefined, undefined]);
+  assert.deepEqual(['dust', 'Dust II', 'de_dust2', 'TEMPLE', 'pol', 'office', 'office 2', 'neon', ''].map((t) => findMap(t)?.id), ['de_dust2', 'de_dust2', 'de_dust2', 'de_temple', 'de_polar', 'de_office2', 'de_office2', undefined, undefined]);
   const l = [{ name: 'Ann' }, { name: 'Anna' }, { name: 'Bo' }];
   assert.deepEqual(['ann', 'an', 'nna', 'b', 'x'].map((t) => findNamed(l, t)?.name), ['Ann', undefined, 'Anna', 'Bo', undefined]);
   assert.deepEqual(['T', 'ct', 'spec', 'auto', 'x'].map(sideOf), ['T', 'CT', 'spec', 'auto', null]);

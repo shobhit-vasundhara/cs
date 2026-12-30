@@ -1,6 +1,6 @@
 /**
- * Offline sound synthesis. Every sound in the game is generated here from
- * noise, oscillators and envelopes, so there are no third-party audio assets.
+ * Offline sound synthesis from noise, oscillators and envelopes. The game uses it for every sound that is not in the
+ * recorded pack (public/assets/sounds/sounds.bin), and for all of them when the pack cannot be loaded.
  */
 export type Sample = Float32Array;
 

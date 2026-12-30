@@ -5,7 +5,7 @@ import { Layout } from './layout.ts';
 import type { Lamp, MapDef } from './types.ts';
 
 /**
- * de_office2: the same office as one straight line, its left and right sides alike. From the reception (CT, north) one
+ * de_office2: one floor of a real office, after photographs of it, as one straight line, its left and right sides alike. From the reception (CT, north) one
  * walks through the lounge, past four cabins, two on either side, and through the desk rows to the desk shaped like a
  * lying 8 (T, south). The first cabin on the left is A, the first on the right is B.
  */

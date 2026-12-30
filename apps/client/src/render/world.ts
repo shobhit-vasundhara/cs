@@ -16,10 +16,7 @@ import { dropCopies, MAPS } from './textures.ts';
 import { themeOf } from './themes.ts';
 
 /** Rows of each painted sky: stars need many, clouds do not. */
-const SKY_SIZE: Record<SkyArt, number> = { neon: 640, temple: 768, moon: 2048, polar: 1024, office: 256 };
-
-/** Maps held in memory. */
-const KEEP = 2;
+const SKY_SIZE: Record<SkyArt, number> = { temple: 768, polar: 1024, office: 256 };
 
 /** A map as it stands in the scene. */
 export interface World {
@@ -38,9 +35,8 @@ export interface World {
 }
 
 /**
- * Loads maps when they are first needed. The one on screen and the one before it are kept, so switching back is
- * instant; older ones are freed, or an evening of map votes would fill the memory. One is shown at a time. Pictures are
- * shared between maps, materials are not, because each map's materials carry its own baked light.
+ * Loads maps when they are needed. Only the one on screen is kept; the one before it is freed as soon as the next is
+ * there. Pictures are shared between maps, materials are not, because each map's materials carry its own baked light.
  */
 export class Worlds {
   current: World | null = null;
@@ -82,7 +78,7 @@ export class Worlds {
     if (w.sky) { this.app.scene.envAtlas = w.sky.envAtlas; this.app.scene.skybox = w.sky.skybox; this.app.scene.skyboxMip = 0; }
     this.current = w;
     // A map that is loading may be about to use the same pictures.
-    while (this.recent.length > KEEP && !this.loading) this.free(this.recent.shift()!);
+    while (this.recent.length > 1 && !this.loading) this.free(this.recent.shift()!);
     return w;
   }
 

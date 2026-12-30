@@ -5,12 +5,11 @@ import { type Brush, cylinderBrush, prismBrush } from '../physics/brush.ts';
  * Office furniture. The map owns place and collision, simple shapes that follow the real ones closely; the client draws
  * the rest (render/decor-office.ts). A piece looks along its local +Z; `yaw` turns it like everything else on a map.
  */
-export type PieceKind = 'chair' | 'cafeChair' | 'pod' | 'roundDesk' | 'eight' | 'roundTable' | 'meetingTable' | 'tree' | 'fins' | 'bench' | 'arch' | 'sculpture' | 'balls' | 'counter' | 'shelf' | 'pot';
+export type PieceKind = 'chair' | 'cafeChair' | 'pod' | 'eight' | 'roundTable' | 'meetingTable' | 'tree' | 'fins' | 'bench' | 'arch' | 'sculpture' | 'balls' | 'counter' | 'shelf' | 'pot';
 export interface Piece { kind: PieceKind; x: number; z: number; yaw: number; /** Length of a counter, number of planters between fins. */ n?: number }
 
 /** Heights and radii that the client needs as well. */
 export const DESK = { top: 36, split: 58, length: 256, depth: 88 } as const;
-export const ROUND = { hole: 88, rim: 94, edge: 160, gap: 0.62 } as const;
 /** Desk like a lying 8, `a` from its crossing to either tip. Its partition follows the curve, the table runs round the outside, and each loop has a way in at the back. */
 export const EIGHT = { a: 400, wall: 6, depth: 66, gap: [0.485, 0.745], seats: [-1.02, -0.7, -0.36, 0, 0.3, 1.04] } as const;
 /** The two parts of a loop between the crossing and the way in. */
@@ -40,7 +39,6 @@ export function place(p: Piece, x: number, z: number): [number, number] {
 /** Where people sit at a piece: place and the way they look, in the piece's own axes. */
 export function seats(p: Piece): { x: number; z: number; yaw: number }[] {
   if (p.kind === 'pod') return [[-64, 64, 180], [64, 64, 180], [-64, -64, 0], [64, -64, 0]].map(([x, z, yaw]) => ({ x, z, yaw }));
-  if (p.kind === 'roundDesk') return Array.from({ length: 6 }, (_, i) => { const a = ROUND.gap + 0.42 + (i * (2 * Math.PI - 2 * ROUND.gap - 0.84)) / 5; return { x: Math.sin(a) * 186, z: Math.cos(a) * 186, yaw: (a * 180) / Math.PI + 180 }; });
   if (p.kind === 'eight') return [-1, 1].flatMap((s) => EIGHT.seats.map((t) => { const c = eightCurve(s, t), o = EIGHT.depth + 26; return { x: c.x + c.nx * o, z: c.z + c.nz * o, yaw: (Math.atan2(c.nx, c.nz) * 180) / Math.PI + 180 }; }));
   if (p.kind === 'roundTable') return [40, 130, 220, 310].map((d) => { const a = (d * Math.PI) / 180; return { x: Math.sin(a) * 58, z: Math.cos(a) * 58, yaw: d + 180 }; });
   if (p.kind === 'meetingTable') return [-84, 0, 84].flatMap((x) => [{ x, z: 62, yaw: 180 }, { x, z: -62, yaw: 0 }]);
@@ -66,11 +64,6 @@ export function pieceBrushes(p: Piece): Brush[] {
       for (const x of [-116, 116]) box(x, 0, 4, 76, 0, 33);
       for (const s of seats(p)) box(s.x, Math.sign(s.z) * 18, 28, 3, 41, 57);
       break;
-    case 'roundDesk': {
-      const a0 = ROUND.gap, a1 = 2 * Math.PI - ROUND.gap;
-      arc(ROUND.hole, ROUND.edge, a0, a1, 18, 33, DESK.top); arc(ROUND.hole, ROUND.rim, a0, a1, 18, 0, DESK.split);
-      break;
-    }
     case 'eight':
       for (const s of [-1, 1]) for (const [t0, t1] of EIGHT_PARTS) {
         const n = Math.ceil((t1 - t0) / 0.13), T = (i: number) => t0 + ((t1 - t0) * i) / n;

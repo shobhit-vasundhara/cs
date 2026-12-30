@@ -34,7 +34,7 @@ export interface Pipe { points: Vec3[]; r: number; material: string }
 export interface MapDef {
   name: string;
   /** Sets colours, fog, sun strength and the kind of dressing on the walls. */
-  theme?: 'desert' | 'industrial' | 'neon' | 'temple' | 'moon' | 'polar' | 'office';
+  theme?: 'desert' | 'industrial' | 'temple' | 'polar' | 'office';
   /** Camera behind the menu. */
   view: { pos: Vec3; yaw: number; pitch: number };
   lamps?: Lamp[];
