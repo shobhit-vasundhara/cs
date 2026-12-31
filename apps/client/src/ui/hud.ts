@@ -100,7 +100,7 @@ export class Hud {
 
   setMap(map: MapDef): void { this.map = map; this.radarBg = null; }
 
-  reset(): void { this.cls('pause', 'hidden', true); this.root.classList.remove('paused'); this.e.feed.innerHTML = ''; this.e.chat.innerHTML = ''; this.annUntil = 0; this.hurtUntil = 0; this.hitAt = -1; this.noticeUntil = 0; }
+  reset(): void { this.cls('pause', 'hidden', true); this.root.classList.remove('paused'); this.e.feed.innerHTML = ''; this.e.chat.innerHTML = ''; this.annUntil = 0; this.hurtUntil = 0; this.hitAt = -1; this.noticeUntil = 0; this.e.hint.className = 'hint'; }
 
   setSpread(px: number): void {
     const g = Math.round((this.baseGap + px) * 2) / 2;
@@ -110,7 +110,7 @@ export class Hud {
   setVitals(hp: number, armor: number, helmet: boolean, money: number, showMoney: boolean): void {
     this.text('hp', String(hp)); this.cls('hpBox', 'low', hp <= 25);
     this.text('ar', String(armor)); this.text('arL', helmet && armor ? 'H' : '');
-    this.text('money', showMoney ? `$ ${money}` : '');
+    this.text('money', showMoney ? `$${money.toLocaleString('en-US')}` : '');
   }
 
   /** Ammo, and the weapon row that shows for a moment after switching. */
@@ -198,8 +198,8 @@ export class Hud {
   }
   setPlace(s: string): void { this.text('place', s); }
   setHint(s: string): void { if (!this.noticeUntil) this.text('hint', s); }
-  /** Short message in place of the hint, as when a purchase is refused. */
-  notice(now: number, s: string): void { this.text('hint', s); this.noticeUntil = now + 2.2; }
+  /** Short message in place of the hint, as when something was bought or refused. */
+  notice(now: number, s: string, mood: '' | 'good' | 'bad' = ''): void { this.text('hint', s); this.e.hint.className = `hint said ${mood}`; this.noticeUntil = now + 2.2 + s.length * 0.02; }
   setNet(s: string): void { this.text('net', s); }
   setSpeed(v: number): void { this.text('speedo', String(Math.round(v))); }
   setBlind(a: number): void { this.e.blind.style.opacity = a > 0.003 ? a.toFixed(3) : '0'; }
@@ -261,7 +261,7 @@ export class Hud {
   }
 
   update(now: number): void {
-    if (now > this.noticeUntil) this.noticeUntil = 0;
+    if (this.noticeUntil && now > this.noticeUntil) { this.noticeUntil = 0; this.e.hint.className = 'hint'; this.text('hint', ''); }
     this.cls('slots', 'on', now < this.slotsUntil);
     this.e.hurt.style.opacity = now < this.hurtUntil ? String(Math.min(1, (this.hurtUntil - now) * 2.2)) : '0';
     if (this.annUntil && now > this.annUntil) { this.annUntil = 0; this.cls('ann', 'on', false); }

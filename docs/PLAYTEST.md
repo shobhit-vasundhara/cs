@@ -41,6 +41,7 @@ Run `npm run host`. Open the game in two browsers, enter a name in each, and cli
 - [ ] Hold E on a site to plant. The bomb beeps faster. Hold E next to it to defuse; a kit halves the time.
 - [ ] Enemies show a red outline and never through walls; teammates show a green arrow through walls.
 - [ ] While dead: Mouse 1 and 2 switch player, Space switches the view; the online free camera opens only when no teammate is alive.
+- [ ] Buy screen: each purchase shows a green message with the price and joins "Bought this round". Also with the screen closed (F1, F2, comma, period).
 - [ ] Buy screen: click buys, right click sells for the full price, a used item cannot be sold.
 - [ ] After death the camera shows the killer, then a teammate; click changes teammate.
 - [ ] Someone who is shot flinches away from the shot. A body falls with the shot and lies on the ground, not in it.

@@ -187,7 +187,7 @@ export class ClientGame {
     // ---- buying
     const shop = (f: () => void) => () => {
       if (!this.net?.alive) return;
-      if (this.canBuy()) f(); else { hud.buy.show(false); hud.notice(this.time, "You can't buy anything now!"); }
+      if (this.canBuy()) f(); else { hud.buy.show(false); hud.notice(this.time, 'You cannot buy anything now.', 'bad'); }
     };
     input.onAction('buy', shop(() => { hud.menu.close(); hud.buy.show(!hud.buy.open); }));
     input.onAction('buyequip', shop(() => { hud.menu.close(); hud.buy.equipment(); }));
@@ -197,7 +197,7 @@ export class ClientGame {
     input.onAction('rebuy', shop(() => { hud.buy.again(); hud.buy.show(false); }));
     hud.buy.onBuy = (id) => { this.net?.send({ t: 'buy', id }); deps.audio.play('buy', null, 0.5); };
     hud.buy.onSell = (id) => { this.net?.send({ t: 'sell', id }); deps.audio.play('deploy', null, 0.5); };
-    hud.buy.onDeny = (why) => { hud.notice(this.time, why); deps.audio.play('dryfire', null, 0.4); };
+    hud.buy.onNote = (text, bad) => { if (!hud.buy.open) hud.notice(this.time, text, bad ? 'bad' : 'good'); if (bad) deps.audio.play('dryfire', null, 0.4); };
 
     // ---- radio and team menus
     (['radio1', 'radio2', 'radio3'] as const).forEach((a, m) => input.onAction(a, () => {
@@ -848,7 +848,8 @@ export class ClientGame {
     }
     if (busy) { const plant = a.active === 4, len = plant ? RULES.plantTime : s.self.flags & PF.KIT ? RULES.defuseTimeKit : RULES.defuseTime; hud.setProgress(plant ? 'Planting' : s.self.flags & PF.KIT ? 'Defusing with kit' : 'Defusing', (t - s.self.actionStart) / len); } else hud.setProgress('', 0);
     if (hud.buy.open && !this.canBuy()) hud.buy.show(false);
-    hud.buy.update({ money: s.self.money, team: this.team() || 'T', free: m.mode === 'tdm', armory: a, armor: s.self.armor, helmet: (s.self.flags & PF.HELMET) !== 0, kit: (s.self.flags & PF.KIT) !== 0 });
+    hud.buy.update({ money: s.self.money, team: this.team() || 'T', free: m.mode === 'tdm', armory: a, armor: s.self.armor, helmet: (s.self.flags & PF.HELMET) !== 0, kit: (s.self.flags & PF.KIT) !== 0,
+      left: m.waiting || m.mode === 'tdm' ? Infinity : m.buyUntil - t });
     // The pointer stays locked, so the menu gets a cursor of its own.
     hud.setCursor(hud.buy.open && input.locked);
     input.pointer = hud.buy.open ? hud.pointer : null;

@@ -46,7 +46,7 @@ Maps, chosen in Play Now, Create Server and Practice, or with `/map` during a ma
 
 Your team is announced at spawn and carries green arrows. The score is at the top, and in detail on Tab. Enemies have a red outline, only where you can see them. While dead, or as a spectator (M, then 6), Mouse 1 and 2 switch player and Space switches between first person, third person and free camera. The free camera is not available online while your teammates are alive.
 
-The buy screen (B) stays open: click to buy, right click to sell what you bought this round and have not used.
+The buy screen (B) stays open: click to buy, right click to sell what you bought this round and have not used. By keyboard, press the number of a column, then the number of an item; 5 and 6 buy ammo. A message says what you bought and for how much, and the row below the items lists everything you bought this round.
 
 ## Controls
 
