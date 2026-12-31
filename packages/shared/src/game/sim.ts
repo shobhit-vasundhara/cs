@@ -52,6 +52,8 @@ export interface SimPlayer {
   alive: boolean;
   /** Increments per spawn, so the client can tell a teleport from a misprediction. */
   spawnId: number;
+  /** Where the player started the last times, newest first. */
+  spots: Vec3[];
   diedAt: number;
   respawnAt: number;
   protectedUntil: number;
@@ -137,6 +139,8 @@ export class GameSim {
   readonly rng: Rng;
   /** Site the T bots are going for this round. */
   plan: 'A' | 'B' = 'A';
+  /** How far everyone moves on among the team's spawn points this round. */
+  private turn = 0;
 
   private out: GameEvent[] = [];
   private readonly mover: PlayerMover;
@@ -175,7 +179,7 @@ export class GameSim {
     const p: SimPlayer = {
       id, name, team, isBot, spec, ready: false, away: false, keepRound: -1, bought: [], bot: isBot ? new BotBrain((this.rng.next() * 1e9) | 0) : null,
       move: createPlayerMoveState(), armory: createArmory(), yaw: 0, pitch: 0, health: 0, armor: 0, helmet: false, kit: false,
-      money: RULES.money.start, alive: false, spawnId: 0, diedAt: this.time, respawnAt: this.time, protectedUntil: 0, blindUntil: 0,
+      money: RULES.money.start, alive: false, spawnId: 0, spots: [], diedAt: this.time, respawnAt: this.time, protectedUntil: 0, blindUntil: 0,
       kills: 0, deaths: 0, assists: 0, headshots: 0, shots: 0, hits: 0, ping: 0, action: '', actionStart: 0, hurtBy: new Map(),
       queue: [], budget: MAX_BUDGET, lastSeq: 0, idleTicks: 0, behind: 0, hist: new Float64Array(HISTORY * 6), cmd: createCmd(),
     };
@@ -245,6 +249,7 @@ export class GameSim {
     if (p.spec || p.away) return;
     const survivor = p.alive && this.match.mode === 'bomb';
     const sp = at ?? this.pickSpawn(p);
+    if (!at) p.spots = [sp.pos, ...p.spots].slice(0, 2);
     copy(p.move.pos, sp.pos);
     p.move.pos.y += 0.25;
     p.move.vel.x = p.move.vel.y = p.move.vel.z = 0;
@@ -282,9 +287,17 @@ export class GameSim {
 
   private pickSpawn(p: SimPlayer): { pos: Vec3; yaw: number } {
     const own = this.map.spawns.filter((s) => s.team === p.team || s.team === 'any');
-    const free = (q: Vec3) => this.players.every((o) => o === p || !o.alive || Math.hypot(o.move.pos.x - q.x, o.move.pos.z - q.z) > 48);
-    if (this.match.mode === 'bomb') return own.find((s) => free(s.pos)) ?? own[p.id % own.length];
-    // Deathmatch: the candidate furthest from any living enemy and out of their sight.
+    // The height counts: at the start of a round, those who have no place yet are far below the map.
+    const free = (q: Vec3) => this.players.every((o) => o === p || !o.alive || Math.abs(o.move.pos.y - q.y) > 1000 || Math.hypot(o.move.pos.x - q.x, o.move.pos.z - q.z) > 48);
+    if (this.match.mode === 'bomb' && !(this.match.waiting && this.match.phase === 'live')) {
+      // A round: never the point of the round before. The whole team moves on by the same number of points, so nobody is in the way.
+      const was = own.findIndex((s) => s.pos === p.spots[0]), next = was >= 0 && own.length > 1 ? own[(was + 1 + (this.turn % (own.length - 1))) % own.length] : null;
+      if (next && free(next.pos)) return next;
+      const open = own.filter((s, i) => i !== was && free(s.pos));
+      return open.length ? open[this.rng.int(0, open.length - 1)] : own.find((s) => free(s.pos)) ?? own[p.id % own.length];
+    }
+    // Deathmatch and warm-up: far from any living enemy and out of their sight, and somewhere else than the last times and the place of death.
+    const stale = p.spots.length ? [...p.spots, vec3(p.move.pos.x, p.move.pos.y, p.move.pos.z)] : [];
     const spots = [...own.map((s) => s.pos), ...(this.map.hotspots ?? [])];
     let best = spots[0], bs = -Infinity;
     for (const s of spots) {
@@ -295,7 +308,8 @@ export class GameSim {
         d = Math.min(d, Math.hypot(o.move.pos.x - s.x, o.move.pos.z - s.z));
         if (this.visible(this.eyePos(o, vec3()), vec3(s.x, s.y + 60, s.z))) seen++;
       }
-      const score = Math.min(d, 1800) - seen * 900 + this.rng.next() * 900;
+      let score = Math.min(d, 1800) - seen * 900 + this.rng.next() * 900;
+      for (const q of stale) { const far = Math.hypot(q.x - s.x, q.z - s.z); if (far < 700) score -= far < 48 ? 1e5 : 3000; }
       if (score > bs) { bs = score; best = s; }
     }
     return { pos: best, yaw: this.openYaw(best) };
@@ -327,7 +341,9 @@ export class GameSim {
     this.plan = this.rng.next() < 0.5 ? 'A' : 'B';
     // Move everyone out of the way first so spawn points are free.
     for (const p of this.players) p.move.pos.y = -9999;
-    for (const p of this.players) { p.armory.slots[4] = null; if (p.armory.active === 4) selectSlot(p.armory, fallbackSlot(p.armory), true); this.spawn(p); }
+    this.turn = this.rng.int(0, 999);
+    // Those who had a point last round choose first; newcomers take what is left.
+    for (const p of [...this.players].sort((a, b) => Math.min(1, b.spots.length) - Math.min(1, a.spots.length))) { p.armory.slots[4] = null; if (p.armory.active === 4) selectSlot(p.armory, fallbackSlot(p.armory), true); this.spawn(p); }
     const ts = this.players.filter((p) => p.team === 'T' && !p.spec && !p.away);
     const humans = ts.filter((p) => !p.isBot);
     const pool = humans.length ? humans : ts;
